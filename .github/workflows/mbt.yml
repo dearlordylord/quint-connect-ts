@@ -1,9 +1,9 @@
 name: Model-Based Tests
 on:
   push:
-    branches: [master, effect-4]
+    branches: [master]
   pull_request:
-    branches: [master, effect-4]
+    branches: [master]
   schedule:
     - cron: "17 7 * * 1"
   workflow_dispatch:
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
+        node: ["22.19.0", "24"]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -50,6 +50,10 @@ jobs:
           QUINT_BACKEND: typescript
 
   packed-consumer-node:
+    strategy:
+      fail-fast: false
+      matrix:
+        effect: ["4.1.4", "^4.1.4"]
     needs: mbt
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -62,6 +66,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:packed-consumer
+        env:
+          PACKED_CONSUMER_EFFECT: ${{ matrix.effect }}
 
   packed-consumer-bun:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

@@ -346,12 +346,12 @@ skills:
         mechanism: 'orDie converts decode failure to an untyped defect. Loses traceIndex/stepIndex context that StateMismatchError provides.'
         wrong_pattern: |
           stateCheck(
-            (raw) => Schema.decodeUnknown(MyState)(raw).pipe(Effect.orDie),
+            (raw) => Schema.decodeUnknownEffect(MyState)(raw).pipe(Effect.orDie),
             (spec, impl) => spec.count === impl.count,
           )
         correct_pattern: |
           stateCheck(
-            (raw) => Schema.decodeUnknown(MyState)(raw),
+            (raw) => Schema.decodeUnknownEffect(MyState)(raw),
             (spec, impl) => spec.count === impl.count,
           )
           // Let decode errors propagate as TraceReplayError with context

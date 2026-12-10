@@ -1,7 +1,7 @@
 import { ConfigProvider, Effect, Fiber } from "effect"
 import fc from "fast-check"
 import { EventEmitter } from "node:events"
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { access, chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
@@ -151,11 +151,15 @@ describe("Quint CLI trace adapter", () => {
     ])
   })
 
-  it("keeps run options extensible and rejects run-only fields in test mode", () => {
+  it("exposes mode-specific options and rejects run-only fields in test mode", () => {
     const acceptsGenerationOptions = (_opts: TraceGenerationOptions): boolean => true
-    const extended: ExtendedRunOptions = { spec: "counter.qnt", label: "consumer metadata" }
 
+    const extended: ExtendedRunOptions = {
+      spec: "counter.qnt",
+      label: "consumer metadata"
+    }
     expect(acceptsGenerationOptions(extended)).toBe(true)
+
     expect(acceptsGenerationOptions({
       spec: "scenarios.qnt",
       generation: { mode: "test", test: "scenario" },
@@ -176,7 +180,10 @@ describe("Quint CLI trace adapter", () => {
       const runQuintProcess = vi.fn(() => Effect.succeed({ exitCode: 0, stderr: "" }))
       const adapter = makeQuintCliTraceAdapter({ runQuintProcess })
 
-      await Effect.runPromise(adapter.generate({ spec: "counter.qnt", quintBin: "/mise/bin/quint" }, dir))
+      await Effect.runPromise(adapter.generate({
+        spec: "counter.qnt",
+        quintBin: "/mise/bin/quint"
+      }, dir))
 
       expect(runQuintProcess).toHaveBeenCalledWith(
         expect.arrayContaining(["run", "counter.qnt"]),
@@ -188,35 +195,45 @@ describe("Quint CLI trace adapter", () => {
 
   it("selects Quint binary with options before environment before PATH", async () => {
     const spawned: Array<{ readonly cmd: string; readonly proc: FakeProcess }> = []
+    const spawnProcess = vi.fn((cmd: string) => {
+      const proc = new FakeProcess(2000 + spawned.length)
+      spawned.push({ cmd, proc })
+      return proc
+    })
     const runQuintProcess = makeRunQuintProcess(
-      (cmd) => {
-        const proc = new FakeProcess(2000 + spawned.length)
-        spawned.push({ cmd, proc })
-        return proc
-      },
+      spawnProcess,
       undefined,
       () => ({ QUINT_BIN: "/env/bin/quint" })
     )
 
-    const explicit = Effect.runPromise(runQuintProcess(["run", "counter.qnt"], false, "/option/bin/quint"))
+    const explicitResult = Effect.runPromise(
+      runQuintProcess(["run", "counter.qnt"], false, "/option/bin/quint")
+    )
     spawned[0]?.proc.emit("close", 0)
-    await expect(explicit).resolves.toEqual({ exitCode: 0, stderr: "" })
+    await expect(explicitResult).resolves.toEqual({ exitCode: 0, stderr: "" })
 
-    const environment = Effect.runPromise(runQuintProcess(["run", "counter.qnt"], false))
+    const environmentResult = Effect.runPromise(
+      runQuintProcess(["run", "counter.qnt"], false)
+    )
     spawned[1]?.proc.emit("close", 0)
-    await expect(environment).resolves.toEqual({ exitCode: 0, stderr: "" })
+    await expect(environmentResult).resolves.toEqual({ exitCode: 0, stderr: "" })
 
-    expect(spawned.map(({ cmd }) => cmd)).toEqual(["/option/bin/quint", "/env/bin/quint"])
+    expect(spawned.map(({ cmd }) => cmd)).toEqual([
+      "/option/bin/quint",
+      "/env/bin/quint"
+    ])
   })
 
-  it("does not fall back to npx for an explicitly missing Quint binary", async () => {
+  it("does not silently fall back when an explicit Quint binary is missing", async () => {
     const spawned: Array<{ readonly cmd: string; readonly proc: FakeProcess }> = []
     const runQuintProcess = makeRunQuintProcess((cmd) => {
       const proc = new FakeProcess(3000 + spawned.length)
       spawned.push({ cmd, proc })
       return proc
     })
-    const result = Effect.runPromise(runQuintProcess(["run", "counter.qnt"], false, "/missing/quint"))
+    const result = Effect.runPromise(
+      runQuintProcess(["run", "counter.qnt"], false, "/missing/quint")
+    )
 
     spawned[0]?.proc.emit("error", Object.assign(new Error("missing"), { code: "ENOENT" }))
 
@@ -226,7 +243,11 @@ describe("Quint CLI trace adapter", () => {
 
   it("rejects an empty QUINT_BIN before spawning", async () => {
     const spawnProcess = vi.fn(() => new FakeProcess(4000))
-    const runQuintProcess = makeRunQuintProcess(spawnProcess, undefined, () => ({ QUINT_BIN: "" }))
+    const runQuintProcess = makeRunQuintProcess(
+      spawnProcess,
+      undefined,
+      () => ({ QUINT_BIN: "" })
+    )
 
     await expect(Effect.runPromise(runQuintProcess(["run", "counter.qnt"], false))).rejects.toThrow(
       "Invalid Quint executable configuration"
@@ -238,7 +259,7 @@ describe("Quint CLI trace adapter", () => {
     await withTempDir(async (dir) => {
       const traceDir = join(dir, "must-not-exist")
       const program = generateTraces({ spec: "counter.qnt", traceDir }).pipe(
-        Effect.withConfigProvider(ConfigProvider.fromMap(new Map([["QUINT_BACKEND", "invalid"]])))
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ QUINT_BACKEND: "invalid" })))
       )
 
       await expect(Effect.runPromise(program)).rejects.toThrow("Invalid QUINT_BACKEND")
@@ -271,6 +292,35 @@ describe("Quint CLI trace adapter", () => {
       expect(traces[0]?.states[0]).toEqual({ counter: { "#bigint": "1" } })
     })
   })
+
+  it.skipIf(process.platform === "win32")(
+    "removes its automatic trace directory when a fake Quint process fails",
+    async () => {
+      await withTempDir(async (dir) => {
+        const fakeQuint = join(dir, "fake-quint.mjs")
+        const marker = join(dir, "trace-dir.txt")
+        await writeFile(
+          fakeQuint,
+          `#!/usr/bin/env node
+import { dirname } from "node:path"
+import { writeFileSync } from "node:fs"
+const outputPattern = process.argv[process.argv.indexOf("--out-itf") + 1]
+writeFileSync(${JSON.stringify(marker)}, dirname(outputPattern))
+process.exit(2)
+`
+        )
+        await chmod(fakeQuint, 0o755)
+
+        await expect(Effect.runPromise(generateTraces({
+          spec: "counter.qnt",
+          quintBin: fakeQuint
+        }))).rejects.toThrow("quint run failed with exit code 2")
+
+        const traceDir = await readFile(marker, "utf8")
+        await expect(access(traceDir)).rejects.toMatchObject({ code: "ENOENT" })
+      })
+    }
+  )
 
   it("ignores the original quint close after ENOENT fallback starts npx", async () => {
     const spawned: Array<{ readonly cmd: string; readonly args: ReadonlyArray<string>; readonly proc: FakeProcess }> =
@@ -337,15 +387,15 @@ describe("compiled evaluator trace adapter", () => {
       spec: "counter.qnt",
       compiledInput: "compiled.json"
     }, "/tmp").pipe(
-      Effect.withConfigProvider(ConfigProvider.fromMap(new Map([["QUINT_BACKEND", "invalid"]])))
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ QUINT_BACKEND: "invalid" })))
     )
 
-    await expect(Effect.runPromise(program.pipe(Effect.flip))).resolves.toMatchObject({ _tag: "QuintError" })
+    await expect(Effect.runPromise(program)).rejects.toMatchObject({ _tag: "QuintError" })
     expect(readCompiledInput).not.toHaveBeenCalled()
     expect(runEvaluator).not.toHaveBeenCalled()
   })
 
-  it("runs the evaluator through the interruptible process boundary", async () => {
+  it("kills the evaluator process group when the Effect is interrupted", async () => {
     const proc = new FakeEvaluatorProcess(4242)
     const spawnProcess = vi.fn(() => proc)
     const kill = vi.spyOn(process, "kill").mockReturnValue(true)
@@ -465,31 +515,35 @@ progress
   it("preserves arbitrary evaluator integers and strings through ITF persistence", async () => {
     await withTempDir(async (dir) => {
       await fc.assert(
-        fc.asyncProperty(fc.bigInt(), fc.string(), async (integer, label) => {
-          const output = JSON.stringify({
-            status: "ok",
-            bestTraces: [{
-              states: {
-                vars: ["value", "label"],
-                states: [{ value: "INTEGER_TOKEN", label }]
-              }
-            }]
-          }).replace("\"INTEGER_TOKEN\"", integer.toString())
+        fc.asyncProperty(
+          fc.bigInt(),
+          fc.string(),
+          async (integer, label) => {
+            const output = JSON.stringify({
+              status: "ok",
+              bestTraces: [{
+                states: {
+                  vars: ["value", "label"],
+                  states: [{ value: "INTEGER_TOKEN", label }]
+                }
+              }]
+            }).replace("\"INTEGER_TOKEN\"", integer.toString())
 
-          const traces = await Effect.runPromise(normalizeEvaluatorOutput(output))
-          expect(traces).toEqual([{
-            vars: ["value", "label"],
-            states: [{ value: integer, label }]
-          }])
+            const traces = await Effect.runPromise(normalizeEvaluatorOutput(output))
+            expect(traces).toEqual([{
+              vars: ["value", "label"],
+              states: [{ value: integer, label }]
+            }])
 
-          await Effect.runPromise(writeTraceFiles(dir, traces))
-          const persisted = JSON.parse(await readFile(join(dir, "trace_0.itf.json"), "utf-8"))
-          expect(persisted).toEqual({
-            vars: ["value", "label"],
-            states: [{ value: { "#bigint": integer.toString() }, label }]
-          })
-          await expect(Effect.runPromise(readTraceFiles(dir))).resolves.toEqual([persisted])
-        }),
+            await Effect.runPromise(writeTraceFiles(dir, traces))
+            const persisted = JSON.parse(await readFile(join(dir, "trace_0.itf.json"), "utf-8"))
+            expect(persisted).toEqual({
+              vars: ["value", "label"],
+              states: [{ value: { "#bigint": integer.toString() }, label }]
+            })
+            await expect(Effect.runPromise(readTraceFiles(dir))).resolves.toEqual([persisted])
+          }
+        ),
         { numRuns: 200 }
       )
     })

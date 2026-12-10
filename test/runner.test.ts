@@ -407,7 +407,7 @@ describe("replayTrace with module-qualified state keys", () => {
         stateCheck(
           (raw) => {
             receivedRaws.push(raw)
-            return Schema.decodeUnknown(
+            return Schema.decodeUnknownEffect(
               Schema.Struct({ "counter_inner::count": ITFBigInt })
             )(raw).pipe(Effect.orDie)
           },
@@ -463,7 +463,7 @@ describe("replayTrace with module-qualified state keys", () => {
         driver,
         defaultConfig,
         stateCheck(
-          (raw) => Schema.decodeUnknown(ModState)(raw).pipe(Effect.orDie),
+          (raw) => Schema.decodeUnknownEffect(ModState)(raw).pipe(Effect.orDie),
           (spec, impl) => spec["mod::x"] === impl["mod::x"] && spec["mod::y"] === impl["mod::y"]
         ),
         "test-seed"
@@ -537,7 +537,7 @@ describe("replayTrace with statePath through qualified key", () => {
         stateCheck(
           (raw) => {
             receivedRaws.push(raw)
-            return Schema.decodeUnknown(
+            return Schema.decodeUnknownEffect(
               Schema.Struct({ count: ITFBigInt, label: Schema.String })
             )(raw).pipe(Effect.orDie)
           },
@@ -603,7 +603,7 @@ describe("replayTrace strips metadata before deserializeState (T1a)", () => {
         stateCheck(
           (raw) => {
             receivedRaws.push(raw)
-            return Schema.decodeUnknown(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie)
+            return Schema.decodeUnknownEffect(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie)
           },
           () => true
         ),
@@ -741,7 +741,7 @@ describe("StateMismatchError contains expected/actual in message (T1c)", () => {
         driver,
         defaultConfig,
         stateCheck(
-          (raw) => Schema.decodeUnknown(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie),
+          (raw) => Schema.decodeUnknownEffect(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie),
           (spec, impl) => spec.count === impl.count
         ),
         "abc123"
@@ -923,7 +923,7 @@ describe("replayTrace step 0 handling", () => {
         emptyDriver,
         defaultConfig,
         stateCheck(
-          (raw) => Schema.decodeUnknown(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie),
+          (raw) => Schema.decodeUnknownEffect(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie),
           () => {
             stateChecks += 1
             return true
@@ -986,7 +986,7 @@ describe("replayTrace step 0 handling", () => {
         stateCheck(
           (raw) => {
             comparedSteps.push(stepCounter++)
-            return Schema.decodeUnknown(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie)
+            return Schema.decodeUnknownEffect(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie)
           },
           () => true
         ),

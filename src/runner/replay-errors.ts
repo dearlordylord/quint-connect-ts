@@ -6,7 +6,10 @@ export class StateMismatchError extends Schema.TaggedError<StateMismatchError>()
   stepIndex: Schema.Number,
   expected: Schema.Unknown,
   actual: Schema.Unknown,
-  showDiff: Schema.optionalWith(Schema.Boolean, { default: () => true })
+  showDiff: Schema.Boolean.pipe(
+    Schema.withConstructorDefault(Effect.succeed(true)),
+    Schema.withDecodingDefault(Effect.succeed(true))
+  )
 }) {}
 
 export class TraceReplayError extends Schema.TaggedError<TraceReplayError>()("TraceReplayError", {
@@ -60,7 +63,7 @@ export const withTraceReplayError = <A, E, R>(
 ): Effect.Effect<A, TraceReplayError, R> =>
   effect.pipe(
     Effect.mapError((cause: E) => traceReplayError(context, formatMessage(cause), cause)),
-    Effect.catchAllDefect((defect) => Effect.fail(traceReplayError(context, formatMessage(defect), defect)))
+    Effect.catchDefect((defect) => Effect.fail(traceReplayError(context, formatMessage(defect), defect)))
   )
 
 /** @internal */

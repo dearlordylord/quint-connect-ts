@@ -65,7 +65,7 @@ const defaultDeps: PlatformProcessDeps = {
 }
 
 const ProcessCount = Schema.NumberFromString
-const WindowsTasklistRow = Schema.String.pipe(Schema.pattern(
+const WindowsTasklistRow = Schema.String.check(Schema.isPattern(
   /^"quint_evaluator\.exe","[0-9]+","(?:[^"]|"")*","[0-9]+","(?:[^"]|"")*"$/iu
 ))
 const WindowsTasklistRows = Schema.Array(WindowsTasklistRow)
@@ -122,7 +122,7 @@ export const makePlatformProcessBoundary = (
     if (!isWindows) {
       return Effect.sync(() => terminateImmediately(processHandle))
     }
-    return Effect.async<void>((resume) => {
+    return Effect.callback<void>((resume) => {
       const command = deps.runCommand(
         "taskkill",
         ["/PID", String(processHandle.pid), "/T", "/F"],
@@ -197,7 +197,7 @@ export const makePlatformProcessBoundary = (
     }
   }
 
-  const countEvaluatorProcesses = Effect.async<number>((resume) => {
+  const countEvaluatorProcesses = Effect.callback<number>((resume) => {
     const command = deps.runCommand(
       isWindows ? "tasklist" : "pgrep",
       isWindows

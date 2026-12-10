@@ -50,7 +50,7 @@ const effectProgram = quintRun({
   spec: "./packed consumer spec.qnt",
   driverFactory: effectDriver,
   stateCheck: effectStateCheck(
-    (raw) => Schema.decodeUnknown(CounterState)(raw),
+    (raw) => Schema.decodeUnknownEffect(CounterState)(raw),
     (specState, implementationState) => specState.count === implementationState.count
   )
 })

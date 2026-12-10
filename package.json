@@ -1,10 +1,10 @@
 {
   "name": "@firfi/quint-connect",
-  "version": "2.1.1",
+  "version": "4.0.0",
   "description": "Model-based testing framework connecting Quint specifications to TypeScript implementations",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19.0"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -50,7 +50,7 @@
   "scripts": {
     "prepare": "husky",
     "build": "rm -rf dist tsconfig.build.tsbuildinfo && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit 2>&1 | { grep -E '^(src/|test/)' && exit 1 || exit 0; }",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:packed-consumer": "pnpm check:test-tooling && pnpm build && pnpm test:packed-consumer:built",
@@ -61,8 +61,9 @@
     "lint:fix": "eslint src test examples --ext .ts --fix",
     "check-format": "eslint src test examples --ext .ts --rule '@effect/dprint: error'",
     "check:package-contract": "node --test scripts/package-contract.test.mjs",
+    "check:packed-consumer-graph": "node --test scripts/packed-consumer-graph.test.mjs",
     "check:test-tooling": "node scripts/check-test-tooling.mjs",
-    "ci": "pnpm check:test-tooling && pnpm check:package-contract && pnpm build && pnpm typecheck && pnpm lint && pnpm test",
+    "ci": "pnpm check:test-tooling && pnpm check:package-contract && pnpm check:packed-consumer-graph && pnpm build && pnpm typecheck && pnpm lint && pnpm test",
     "circular": "madge --extensions ts --circular src",
     "local-release": "changeset version && changeset publish",
     "prepublishOnly": "pnpm run ci && pnpm test:packed-consumer:built"
@@ -84,7 +85,7 @@
   "author": "dearlordylord",
   "license": "Apache-2.0",
   "peerDependencies": {
-    "effect": "^3.0.0",
+    "effect": "^4.1.4",
     "vitest": ">=1.0.0",
     "zod": ">=4.0.0"
   },
@@ -100,10 +101,10 @@
     }
   },
   "dependencies": {
-    "@firfi/itf-trace-parser": "0.1.2",
+    "@firfi/itf-trace-parser": "0.2.0-effect4.1",
     "@standard-schema/spec": "^1.1.0",
     "cross-spawn": "^7.0.6",
-    "effect": "^3.19.15"
+    "effect": "^4.1.4"
   },
   "lint-staged": {
     "*.ts": "eslint --fix"
@@ -118,7 +119,7 @@
     "@changesets/cli": "^2.30.0",
     "@effect/eslint-plugin": "^0.3.2",
     "@effect/language-service": "^0.73.1",
-    "@effect/vitest": "0.27.0",
+    "@effect/vitest": "^4.1.4",
     "@eslint/compat": "^2.0.2",
     "@informalsystems/quint": "0.32.0",
     "@tanstack/intent": "^0.0.14",
@@ -137,9 +138,10 @@
     "jscpd": "^4.0.8",
     "lint-staged": "^16.2.7",
     "madge": "^8.0.0",
+    "semver": "^7.7.3",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.54.0",
-    "vitest": "4.0.18",
+    "vitest": "5.1.0",
     "zod": "^4.3.6"
   },
   "bin": {

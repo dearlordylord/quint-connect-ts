@@ -8,7 +8,7 @@ Use `pnpm`, not npm. Prefer package.json scripts over raw commands (e.g., `pnpm 
 
 ## Branches
 
-All features must be implemented on both `master` (Effect 3) and `effect-4` (Effect 4) branches. Use a worktree for the non-current branch. Run `pnpm run ci` on both.
+`master` is the Effect 4 development and release branch. The former `effect-4` branch is retired. Version 2.x packages remain available for Effect 3 consumers.
 
 ## Verification
 
@@ -25,7 +25,7 @@ Type casts (`as T`) are a sin. Avoid them. All data crossing system boundaries (
 - Use `Schema.TaggedError` for all error types
 - Use `Effect.scoped` for resource management (temp directories)
 - No `as` casts — parse with Schema at boundaries
-- Services via `Context.Tag` pattern when needed
+- Services via `Context.Service` when needed
 
 ## Architecture
 
@@ -47,4 +47,4 @@ Dual entry points: `@firfi/quint-connect` (simple) and `@firfi/quint-connect/eff
 - **Temp directory**: Effect-managed scoped resource, auto-cleanup
 - **ITF types**: Via `@firfi/itf-trace-parser`; Quint-specific schemas (ItfOption, MbtMeta) in `src/itf/`
 - **Dual API**: Simple API (default) wraps Effect internals; Effect API for advanced users
-- **Releases**: Use `npx changeset` to describe changes, `pnpm local-release` to version + publish
+- **Releases**: Use `pnpm changeset` to describe changes, `pnpm local-release` to version + publish

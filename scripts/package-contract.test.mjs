@@ -39,10 +39,10 @@ test("rejects an unsupported Node floor or Effect generation", () => {
   assert.deepEqual(validatePackageContract({
     ...currentManifest,
     engines: { node: ">=20" },
-    dependencies: { ...currentManifest.dependencies, effect: "^4.0.0" }
+    dependencies: { ...currentManifest.dependencies, effect: "^3.19.15" }
   }, packedFiles), [
-    "Node engine must be >=22, found >=20",
-    "Runtime and peer dependencies must target Effect 3"
+    "Node engine must be >=22.19.0, found >=20",
+    "Runtime and peer dependencies must target Effect ^4.1.4"
   ])
 })
 

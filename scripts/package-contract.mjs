@@ -16,42 +16,40 @@ const ExportTargets = Schema.Struct({
 })
 
 const PackageContractManifest = Schema.Struct({
+  name: Schema.optional(Schema.String),
   version: Schema.optional(Schema.String),
   engines: Schema.optional(Schema.Struct({ node: Schema.optional(Schema.String) })),
-  exports: Schema.optional(Schema.Record({ key: Schema.String, value: ExportTargets })),
+  exports: Schema.optional(Schema.Record(Schema.String, ExportTargets)),
   bin: Schema.optional(Schema.Struct({ intent: Schema.optional(Schema.String) })),
-  dependencies: Schema.optional(Schema.Record({ key: Schema.String, value: Schema.String })),
-  peerDependencies: Schema.optional(Schema.Record({ key: Schema.String, value: Schema.String })),
-  peerDependenciesMeta: Schema.optional(Schema.Record({
-    key: Schema.String,
-    value: Schema.Struct({ optional: Schema.optional(Schema.Boolean) })
-  })),
-  devDependencies: Schema.optional(Schema.Record({ key: Schema.String, value: Schema.String }))
+  dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  peerDependenciesMeta: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ optional: Schema.optional(Schema.Boolean) }))),
+  devDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String))
 })
 
 const decodeManifest = Schema.decodeUnknownSync(PackageContractManifest)
 
-export const decodePackageContractManifestJson = Schema.decodeUnknown(
-  Schema.parseJson(PackageContractManifest)
+export const decodePackageContractManifestJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PackageContractManifest)
 )
 
 export const parsePackageContractManifest = Schema.decodeUnknownSync(
-  Schema.parseJson(PackageContractManifest)
+  Schema.fromJsonString(PackageContractManifest)
 )
 
 export const validatePackageContract = (input, packedFiles) => {
   const manifest = decodeManifest(input)
   const problems = []
 
-  if (manifest.engines?.node !== ">=22") {
-    problems.push(`Node engine must be >=22, found ${String(manifest.engines?.node)}`)
+  if (manifest.engines?.node !== ">=22.19.0") {
+    problems.push(`Node engine must be >=22.19.0, found ${String(manifest.engines?.node)}`)
   }
   if (
     typeof manifest.dependencies?.effect !== "string"
-    || !manifest.dependencies.effect.startsWith("^3.")
-    || manifest.peerDependencies?.effect !== "^3.0.0"
+    || manifest.dependencies.effect !== "^4.1.4"
+    || manifest.peerDependencies?.effect !== "^4.1.4"
   ) {
-    problems.push("Runtime and peer dependencies must target Effect 3")
+    problems.push("Runtime and peer dependencies must target Effect ^4.1.4")
   }
 
   for (const [entrypoint, expectedTargets] of Object.entries(requiredExports)) {

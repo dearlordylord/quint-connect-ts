@@ -27,9 +27,10 @@ const ProcessError = Schema.Struct({
 
 const processStartError = (cause: unknown): ProcessStartError => {
   const decoded = Schema.decodeUnknownOption(ProcessError)(cause)
-  return Option.isSome(decoded)
-    ? new ProcessStartError(decoded.value)
-    : new ProcessStartError({ message: String(cause) })
+  if (Option.isSome(decoded)) {
+    return new ProcessStartError(decoded.value)
+  }
+  return new ProcessStartError({ message: String(cause) })
 }
 
 // eslint-disable-next-line functional/no-mixed-types -- lifecycle setup combines process data and callbacks.
@@ -53,7 +54,10 @@ export const runManagedProcess = <Process extends ManagedProcess, Result>(
   Effect.scoped(
     Effect.gen(function*() {
       const { lifecycle, process } = yield* Effect.acquireRelease(
-        Effect.try({ try: options.spawn, catch: processStartError }).pipe(
+        Effect.try({
+          try: options.spawn,
+          catch: processStartError
+        }).pipe(
           Effect.map((process) => ({
             lifecycle: options.processBoundary.makeLifecycle(() => process),
             process
@@ -65,7 +69,7 @@ export const runManagedProcess = <Process extends ManagedProcess, Result>(
         try: () => options.captureResult(process),
         catch: processStartError
       })
-      return yield* Effect.async<Result, ProcessStartError>((resume) => {
+      return yield* Effect.callback<Result, ProcessStartError>((resume) => {
         process.on("close", (code) => {
           lifecycle.complete()
           resume(Effect.succeed(makeResult(code ?? 1)))

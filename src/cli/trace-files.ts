@@ -22,7 +22,7 @@ const serializeItfTrace = (trace: ItfTraceJson): Effect.Effect<string, QuintErro
       try: () => JSON.parse(content),
       catch: (e) => new QuintError({ message: `Failed to serialize valid ITF JSON: ${e}` })
     })
-    yield* Schema.decodeUnknown(ItfTrace)(json).pipe(
+    yield* Schema.decodeUnknownEffect(ItfTrace)(json).pipe(
       Effect.mapError((e) => new QuintError({ message: `Failed to validate ITF trace for writing: ${e}` }))
     )
     return content
@@ -67,7 +67,7 @@ export const readTraceFiles = (
         catch: (e) => new QuintError({ message: `Invalid JSON in trace file ${file}: ${e}` })
       })
       const trace = yield* Effect.mapError(
-        Schema.decodeUnknown(ItfTrace)(json),
+        Schema.decodeUnknownEffect(ItfTrace)(json),
         (e) => new QuintError({ message: `Failed to parse ITF trace ${file}: ${e}` })
       )
       traces.push(trace)

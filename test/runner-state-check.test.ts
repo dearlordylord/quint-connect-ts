@@ -43,7 +43,8 @@ describe("runner state-check module", () => {
         step: { action: "Increment", nondetPicks: new Map(), specState: { count: { "#bigint": "5" } } },
         driver: { getState: () => Effect.succeed({ count: 999n }) },
         stateCheck: {
-          deserializeState: (raw) => Schema.decodeUnknown(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie),
+          deserializeState: (raw) =>
+            Schema.decodeUnknownEffect(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie),
           compareState: (spec, impl) => spec.count === impl.count
         },
         context: { traceIndex: 0, stepIndex: 1, action: "Increment" },
@@ -77,7 +78,8 @@ describe("runner state-check module", () => {
         step: { action: "Increment", nondetPicks: new Map(), specState: { count: { "#bigint": "5" } } },
         driver,
         stateCheck: {
-          deserializeState: (raw) => Schema.decodeUnknown(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie),
+          deserializeState: (raw) =>
+            Schema.decodeUnknownEffect(Schema.Struct({ count: ITFBigInt }))(raw).pipe(Effect.orDie),
           compareState: (spec, impl) => spec.count === impl.count
         },
         context: { traceIndex: 0, stepIndex: 1, action: "Increment" },

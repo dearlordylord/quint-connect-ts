@@ -11,7 +11,7 @@ description: >
   state checking.
 type: core
 library: quint-connect-ts
-library_version: "Effect 3 (@latest) / Effect 4 (@effect4)"
+library_version: "4.0.0 (Effect 4)"
 sources:
   - "dearlordylord/quint-connect-ts:README.md"
   - "dearlordylord/quint-connect-ts:src/simple.ts"
@@ -27,24 +27,15 @@ sources:
 
 ## Prerequisites
 
-- Node.js 22+ (for lossless evaluator JSON decoding)
+- Node.js 22.19.0+ (for lossless evaluator JSON decoding)
 - ESM project (`"type": "module"` in package.json)
 - Quint CLI on PATH (`npx @informalsystems/quint` works without global install)
 
-## Effect 3 vs Effect 4
+## Effect compatibility
 
-**This section only applies if the project already uses `effect` as a dependency.** If using the Simple API (no Effect dependency), skip this — the Simple API is identical across both versions.
+Version 4 targets Effect `^4.1.4` and is released from `master`. Install `@firfi/quint-connect` for Effect 4 projects. Effect 3 projects must stay on `@firfi/quint-connect@^2`.
 
-Two npm dist-tags are published:
-
-| Project's Effect version | Install command | npm dist-tag |
-|---|---|---|
-| `effect@^3` (Effect 3) | `pnpm add -D @firfi/quint-connect@latest` | `@latest` (default) |
-| `effect@^4` (Effect 4) | `pnpm add -D @firfi/quint-connect@effect4` | `@effect4` |
-
-**You must match the installed version to the project's Effect major.** Installing the wrong one causes peer dependency conflicts and runtime errors.
-
-The examples below target Effect 3 (`latest`). For Effect 4, follow the README and setup skill shipped with the `effect4` package; that line requires an exact Effect runtime version.
+The former `effect4` dist-tag is retired. The Simple API keeps the same call shape across versions.
 
 ## Setup -- Simple API (recommended default)
 
@@ -109,9 +100,9 @@ describe("Counter MBT", () => {
 ## Setup -- Effect API
 
 ```bash
-pnpm add -D @firfi/quint-connect@latest effect@^3
+pnpm add -D @firfi/quint-connect effect@^4.1.4
 # For Effect vitest helper:
-pnpm add -D @effect/vitest@0.27.0 vitest@4.0.18
+pnpm add -D @effect/vitest@^4.1.4 vitest@5.1.0
 ```
 
 ```ts
@@ -142,7 +133,7 @@ describe("Counter MBT (Effect)", () => {
     spec: path.join(import.meta.dirname, "specs", "counter.qnt"),
     driverFactory: counterDriver,
     stateCheck: stateCheck(
-      (raw) => Schema.decodeUnknown(CounterState)(raw).pipe(Effect.orDie),
+      (raw) => Schema.decodeUnknownEffect(CounterState)(raw).pipe(Effect.orDie),
       (spec, impl) => spec.count === impl.count,
     ),
   })

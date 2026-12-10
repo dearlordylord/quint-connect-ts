@@ -76,7 +76,7 @@ const waitUntil = async (predicate: () => boolean, timeoutMs: number): Promise<v
 }
 
 const decodeCounterStates = (states: ReadonlyArray<unknown>) =>
-  Effect.forEach(states, (state) => Schema.decodeUnknown(CounterStateSchema)(state))
+  Effect.forEach(states, (state) => Schema.decodeUnknownEffect(CounterStateSchema)(state))
 
 // Minimal fake child used only for the fallback-command-selection assertion, so we can
 // confirm the real win32 boundary resolves `npx.cmd` without ever launching real npx (no

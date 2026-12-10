@@ -45,7 +45,7 @@ type SpawnQuintProcess = (
   options: { readonly env: NodeJS.ProcessEnv; readonly detached: boolean }
 ) => QuintProcess
 
-const QuintBinary = Schema.UndefinedOr(Schema.NonEmptyString)
+const QuintBinary = Schema.UndefinedOr(Schema.String.check(Schema.isNonEmpty()))
 
 export const makeRunQuintProcess = (
   spawnProcess: SpawnQuintProcess = (cmd, cmdArgs, options) => {
@@ -71,7 +71,7 @@ export const makeRunQuintProcess = (
   Effect.gen(function*() {
     const baseEnv = getEnvironment()
     const env = verbose ? { ...baseEnv, QUINT_VERBOSE: "true" } : baseEnv
-    const configuredQuintBin = yield* Schema.decodeUnknown(QuintBinary)(quintBin ?? baseEnv["QUINT_BIN"]).pipe(
+    const configuredQuintBin = yield* Schema.decodeUnknownEffect(QuintBinary)(quintBin ?? baseEnv["QUINT_BIN"]).pipe(
       Effect.mapError((error) =>
         new QuintNotFoundError({ message: `Invalid Quint executable configuration: ${error}` })
       )

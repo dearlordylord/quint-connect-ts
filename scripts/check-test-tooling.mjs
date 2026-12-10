@@ -8,7 +8,7 @@ class ToolingCheckError extends Schema.TaggedError()("ToolingCheckError", {
 
 const expectedQuintVersion = "0.32.0"
 const packageJsonUrl = new URL("../node_modules/@informalsystems/quint/package.json", import.meta.url)
-const QuintManifest = Schema.parseJson(Schema.Struct({ version: Schema.String }))
+const QuintManifest = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 const SpawnResult = Schema.Struct({
   error: Schema.optional(Schema.instanceOf(Error)),
   status: Schema.NullOr(Schema.Number),
@@ -22,7 +22,7 @@ const program = Effect.gen(function*() {
     try: () => readFile(packageJsonUrl, "utf8"),
     catch: (cause) => toolingError(`Failed to read local Quint manifest: ${String(cause)}`)
   })
-  const packageJson = yield* Schema.decodeUnknown(QuintManifest)(source).pipe(
+  const packageJson = yield* Schema.decodeUnknownEffect(QuintManifest)(source).pipe(
     Effect.mapError((cause) => toolingError(`Invalid local Quint manifest: ${String(cause)}`))
   )
   if (packageJson.version !== expectedQuintVersion) {
@@ -39,7 +39,7 @@ const program = Effect.gen(function*() {
     }),
     catch: (cause) => toolingError(`Failed to start local Quint: ${String(cause)}`)
   })
-  const result = yield* Schema.decodeUnknown(SpawnResult)(rawResult).pipe(
+  const result = yield* Schema.decodeUnknownEffect(SpawnResult)(rawResult).pipe(
     Effect.mapError((cause) => toolingError(`Invalid Quint process result: ${String(cause)}`))
   )
   if (result.error !== undefined) {

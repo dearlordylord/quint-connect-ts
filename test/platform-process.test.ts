@@ -119,16 +119,14 @@ describe("platform process boundary", () => {
     expect(platform.exitListeners).toEqual([])
 
     const failed = new FakeProcess(91)
-    const failedResult = Effect.runPromise(
-      runManagedProcess({
-        processBoundary: platform.boundary,
-        spawn: () => failed,
-        captureResult: () => () => undefined
-      }).pipe(Effect.flip)
-    )
+    const failedResult = Effect.runPromise(runManagedProcess({
+      processBoundary: platform.boundary,
+      spawn: () => failed,
+      captureResult: () => () => undefined
+    }))
     failed.emit("error", Object.assign(new Error("missing"), { code: "ENOENT" }))
 
-    await expect(failedResult).resolves.toMatchObject({
+    await expect(failedResult).rejects.toMatchObject({
       _tag: "ProcessStartError",
       code: "ENOENT",
       message: "missing"
@@ -140,15 +138,13 @@ describe("platform process boundary", () => {
     const platform = makeBoundary("linux")
     const child = new FakeProcess(92)
 
-    await expect(Effect.runPromise(
-      runManagedProcess({
-        processBoundary: platform.boundary,
-        spawn: () => child,
-        captureResult: () => {
-          throw new Error("failed to attach stdio")
-        }
-      }).pipe(Effect.flip)
-    )).resolves.toMatchObject({
+    await expect(Effect.runPromise(runManagedProcess({
+      processBoundary: platform.boundary,
+      spawn: () => child,
+      captureResult: () => {
+        throw new Error("failed to attach stdio")
+      }
+    }))).rejects.toMatchObject({
       _tag: "ProcessStartError",
       message: "failed to attach stdio"
     })
@@ -160,17 +156,15 @@ describe("platform process boundary", () => {
   it("kills a possibly-live process after a non-spawn error event", async () => {
     const platform = makeBoundary("linux")
     const child = new FakeProcess(93)
-    const result = Effect.runPromise(
-      runManagedProcess({
-        processBoundary: platform.boundary,
-        spawn: () => child,
-        captureResult: () => () => undefined
-      }).pipe(Effect.flip)
-    )
+    const result = Effect.runPromise(runManagedProcess({
+      processBoundary: platform.boundary,
+      spawn: () => child,
+      captureResult: () => () => undefined
+    }))
 
     child.emit("error", new Error("process channel failed"))
 
-    await expect(result).resolves.toMatchObject({
+    await expect(result).rejects.toMatchObject({
       _tag: "ProcessStartError",
       message: "process channel failed"
     })

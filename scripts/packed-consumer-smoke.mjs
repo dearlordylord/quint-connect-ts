@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 
 import { decodePackageContractManifestJson, validatePackageContract } from "./package-contract.mjs"
+import { validatePackedConsumerGraph } from "./packed-consumer-graph.mjs"
 
 class PackageSmokeError extends Schema.TaggedError()("PackageSmokeError", {
   message: Schema.String
@@ -13,7 +14,7 @@ class PackageSmokeError extends Schema.TaggedError()("PackageSmokeError", {
 
 const smokeError = (message) => new PackageSmokeError({ message })
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const RepositoryManifest = Schema.parseJson(Schema.Struct({
+const RepositoryManifest = Schema.fromJsonString(Schema.Struct({
   name: Schema.String,
   version: Schema.String,
   dependencies: Schema.Struct({
@@ -22,7 +23,7 @@ const RepositoryManifest = Schema.parseJson(Schema.Struct({
   }),
   devDependencies: Schema.Struct({ zod: Schema.String, typescript: Schema.String, "@types/node": Schema.String })
 }))
-const Runtime = Schema.Literal("node", "bun")
+const Runtime = Schema.Literals(["node", "bun"])
 const SpawnResult = Schema.Struct({
   error: Schema.optional(Schema.instanceOf(Error)),
   status: Schema.NullOr(Schema.Number),
@@ -33,11 +34,11 @@ const ConsumerManifest = Schema.Struct({
   name: Schema.Literal("quint-connect-packed-smoke"),
   private: Schema.Literal(true),
   type: Schema.Literal("module"),
-  dependencies: Schema.Record({ key: Schema.String, value: Schema.String })
+  dependencies: Schema.Record(Schema.String, Schema.String)
 })
-const ConsumerManifestJson = Schema.parseJson(ConsumerManifest)
+const ConsumerManifestJson = Schema.fromJsonString(ConsumerManifest)
 
-const decode = (schema, input, label) => Schema.decodeUnknown(schema)(input).pipe(
+const decode = (schema, input, label) => Schema.decodeUnknownEffect(schema)(input).pipe(
   Effect.mapError((cause) => smokeError(`Invalid ${label}: ${String(cause)}`))
 )
 
@@ -80,7 +81,7 @@ const run = (command, args, options = {}) =>
 
 const installConsumer = (consumerRoot, dependencies) =>
   Effect.gen(function*() {
-    const manifest = yield* Schema.encode(ConsumerManifestJson)({
+    const manifest = yield* Schema.encodeEffect(ConsumerManifestJson)({
       name: "quint-connect-packed-smoke",
       private: true,
       type: "module",
@@ -97,6 +98,23 @@ const installConsumer = (consumerRoot, dependencies) =>
       "--no-frozen-lockfile",
       "--config.auto-install-peers=false"
     ], { cwd: consumerRoot })
+  })
+
+const validateConsumerGraph = (consumerRoot, packageManifest) =>
+  Effect.gen(function*() {
+    const tree = yield* decode(
+      Schema.fromJsonString(Schema.Array(Schema.Unknown)),
+      yield* run("pnpm", ["list", "--depth", "Infinity", "--json"], { cwd: consumerRoot }),
+      "installed dependency graph"
+    )
+    const consumerSource = yield* fileOperation(
+      "Failed to read consumer manifest",
+      () => readFile(join(consumerRoot, "package.json"), "utf8")
+    )
+    const consumerManifest = yield* decode(ConsumerManifestJson, consumerSource, "consumer manifest")
+    const problems = validatePackedConsumerGraph(tree[0], packageManifest)
+    yield* verify(problems.length === 0, problems.join("\n"))
+    yield* verify(consumerManifest.dependencies.effect !== undefined, "Consumer must declare its Effect runtime")
   })
 
 const packAndValidate = (smokeRoot, packageManifest, parserRelease) =>
@@ -117,7 +135,7 @@ const packAndValidate = (smokeRoot, packageManifest, parserRelease) =>
       yield* run("tar", ["-xOf", tarball, "package/package.json"])
     ).pipe(Effect.mapError((cause) => smokeError(`Invalid packed manifest: ${String(cause)}`)))
     const packedPaths = yield* decode(
-      Schema.Array(Schema.NonEmptyString),
+      Schema.Array(Schema.String.check(Schema.isNonEmpty())),
       (yield* run("tar", ["-tzf", tarball])).split("\n").filter(Boolean),
       "packed tar path listing"
     )
@@ -147,8 +165,10 @@ const validateBaseConsumer = (smokeRoot, tarball, packageManifest, runtimeComman
 
     yield* installConsumer(smokeRoot, {
       "@firfi/quint-connect": `file:${tarball}`,
-      effect: packageManifest.dependencies.effect
+      effect: process.env.PACKED_CONSUMER_EFFECT ?? packageManifest.dependencies.effect
     })
+
+    yield* validateConsumerGraph(smokeRoot, packageManifest)
 
     const quintBin = join(repoRoot, "node_modules", ".bin", "quint")
     yield* fileOperation("Pinned Quint CLI is unavailable", () => access(quintBin))
@@ -180,11 +200,12 @@ const validateZodConsumer = (smokeRoot, tarball, packageManifest, runtimeCommand
     ))
     yield* installConsumer(smokeRoot, {
       "@firfi/quint-connect": `file:${tarball}`,
-      effect: packageManifest.dependencies.effect,
+      effect: process.env.PACKED_CONSUMER_EFFECT ?? packageManifest.dependencies.effect,
       zod: packageManifest.devDependencies.zod,
       typescript: packageManifest.devDependencies.typescript,
       "@types/node": packageManifest.devDependencies["@types/node"]
     })
+    yield* validateConsumerGraph(smokeRoot, packageManifest)
     yield* run(runtimeCommand, [join(smokeRoot, "packed-consumer-zod.mjs")], {
       cwd: smokeRoot,
       env: {

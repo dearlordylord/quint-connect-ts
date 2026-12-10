@@ -12,16 +12,10 @@ const environment = effect.Schema.decodeUnknownSync(effect.Schema.Struct({
 await assert.rejects(
   import("zod"),
   (input) => {
-    const ErrorLike = effect.Schema.declare(
-      (value) => typeof value === "object"
-        && value !== null
-        && "message" in value
-        && typeof value.message === "string"
-    )
-    const error = effect.Schema.decodeUnknownOption(ErrorLike)(input)
-    return effect.Option.isSome(error) && effect.Schema.is(
-      effect.Schema.String.pipe(effect.Schema.pattern(/(?:package|module) ['"]?zod/iu))
-    )(error.value.message)
+    const error = effect.Schema.decodeUnknownOption(effect.Schema.Struct({
+      message: effect.Schema.String
+    }))(input)
+    return effect.Option.isSome(error) && /(?:package|module) ['"]?zod/iu.test(error.value.message)
   },
   "The Effect-only consumer unexpectedly resolved Zod"
 )
@@ -38,7 +32,7 @@ assert.equal(typeof effectApi.quintRun, "function")
 assert.equal(typeof vitestApi.quintIt, "function")
 assert.equal(typeof vitestSimpleApi.quintTest, "function")
 
-const installedManifest = effect.Schema.decodeUnknownSync(effect.Schema.parseJson(effect.Schema.Struct({
+const installedManifest = effect.Schema.decodeUnknownSync(effect.Schema.fromJsonString(effect.Schema.Struct({
   version: effect.Schema.String,
   dependencies: effect.Schema.Struct({ "@firfi/itf-trace-parser": effect.Schema.String })
 })))(await readFile(new URL("../package.json", import.meta.resolve("@firfi/quint-connect")), "utf8"))
@@ -67,7 +61,7 @@ const result = await effect.Effect.runPromise(effectApi.quintRun({
     })
   ),
   stateCheck: effectApi.stateCheck(
-    (raw) => effect.Schema.decodeUnknown(
+    (raw) => effect.Schema.decodeUnknownEffect(
       effect.Schema.Struct({ count: effectApi.ITFBigInt })
     )(raw).pipe(effect.Effect.orDie),
     (specState, implementationState) => specState.count === implementationState.count

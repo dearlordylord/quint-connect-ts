@@ -62,12 +62,13 @@ describe("trace generation policy", () => {
   it("reads a valid backend through Effect Config and fails fast on malformed configuration", async () => {
     const policy = resolveTraceGenerationPolicy({ spec: "counter.qnt" })
     const withBackend = (backend: string) =>
-      policy.buildCliArgs("/tmp").pipe(
-        Effect.withConfigProvider(ConfigProvider.fromMap(new Map([["QUINT_BACKEND", backend]])))
+      Effect.provide(
+        policy.buildCliArgs("/tmp"),
+        ConfigProvider.layer(ConfigProvider.fromUnknown({ QUINT_BACKEND: backend }))
       )
 
     await expect(Effect.runPromise(withBackend("rust"))).resolves.toContain("rust")
-    await expect(Effect.runPromise(withBackend("invalid").pipe(Effect.flip))).resolves.toMatchObject({
+    await expect(Effect.runPromise(withBackend("invalid"))).rejects.toMatchObject({
       _tag: "QuintError",
       message: expect.stringContaining("QUINT_BACKEND")
     })

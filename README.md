@@ -13,7 +13,7 @@
 
 Model-based testing framework connecting [Quint](https://github.com/informalsystems/quint) specifications to TypeScript implementations. The TypeScript equivalent of [quint-connect](https://github.com/informalsystems/quint-connect) (Rust).
 
-Spawns `quint run --mbt`, parses ITF traces, replays them through a user-implemented driver, and optionally compares spec state against implementation state after every step.
+Generate ITF traces with `quint run --mbt` or a named `quint test`, then replay them through a driver you implement. Optionally compare the specification and implementation state after each step.
 
 ## Install
 
@@ -25,13 +25,15 @@ pnpm add @firfi/quint-connect
 pnpm add zod
 
 # For Effect API:
-pnpm add @firfi/quint-connect effect@^3
+pnpm add @firfi/quint-connect effect@^4.1.4
 
 # For Effect vitest helper (quintIt):
-pnpm add -D @effect/vitest@0.27.0 vitest@4.0.18
+pnpm add -D @effect/vitest@^4.1.4 vitest@5.1.0
 ```
 
-**Requirements:** Node.js 22+ (for lossless evaluator JSON decoding), ESM (`"type": "module"` in package.json), [Quint CLI](https://github.com/informalsystems/quint) (`npx @informalsystems/quint` runs without global install). The package targets Effect 3 (`effect@^3.0.0`); existing run-mode calls remain source-compatible when `generation` is omitted.
+Requirements: Node.js 22.19.0+, ESM (`"type": "module"` in package.json), and the [Quint CLI](https://github.com/informalsystems/quint). Version 4 requires Effect `^4.1.4`. For Effect 3, use `@firfi/quint-connect@^2`.
+
+`master` is the Effect 4 development branch. The former `effect-4` branch and its prerelease channel are retired. See [the version 4 migration guide](docs/migrate-to-v4.md).
 
 ## Usage
 
@@ -87,11 +89,11 @@ const result = await run({
 console.log(result.tracesReplayed, result.seed)
 ```
 
-Per-field pick schemas use [Standard Schema](https://github.com/standard-schema/standard-schema) — Zod, Valibot, ArkType, or any compatible library. ITF values (`{"#bigint":"5"}`) are automatically transformed to native types (`5n`) before schema validation.
+Per-field pick schemas use [Standard Schema](https://github.com/standard-schema/standard-schema), which supports Zod, Valibot, ArkType, and other compatible libraries. ITF values (`{"#bigint":"5"}`) are automatically transformed to native types (`5n`) before schema validation.
 
-State checking is optional — omit `stateCheck` for smoke-testing (verifying the driver doesn't crash on spec actions).
+Omit `stateCheck` to check only that the driver can execute the spec actions without crashing.
 
-### ITF Type Mappings
+### ITF type mappings
 
 All Quint values are automatically transformed from ITF encoding to native JS types before schema validation:
 
@@ -105,13 +107,13 @@ All Quint values are automatically transformed from ITF encoding to native JS ty
 | `(T1, T2)` (Tuple) | `[T1, T2]` | `z.tuple([...])` |
 | `{ field: T }` (Record) | `{ field: T }` | `z.object({ field: ... })` |
 
-**Note:** All Quint `int` values become `bigint`, not `number`. Use `0n` literals and `z.bigint()` / `ITFBigInt`.
+Quint `int` values become `bigint`, not `number`. Use `0n` literals and `z.bigint()` / `ITFBigInt`.
 
 See [examples/counter/counter.test.ts](examples/counter/counter.test.ts) for a complete runnable vitest example.
 
 ### Effect API
 
-For full control (custom error channels, services, resource management), import from `@firfi/quint-connect/effect`:
+For custom error channels, services, and resource management, import from `@firfi/quint-connect/effect`:
 
 ```ts
 import { defineDriver, quintRun, stateCheck, ITFBigInt } from "@firfi/quint-connect/effect"
@@ -140,7 +142,7 @@ const result = await Effect.runPromise(
       }
     ),
     stateCheck: stateCheck(
-      (raw) => Schema.decodeUnknown(CounterState)(raw).pipe(Effect.orDie),
+      (raw) => Schema.decodeUnknownEffect(CounterState)(raw).pipe(Effect.orDie),
       (spec, impl) => spec.count === impl.count,
     ),
   })
@@ -149,13 +151,15 @@ const result = await Effect.runPromise(
 console.log(result.tracesReplayed, result.seed)
 ```
 
-No `Effect.scoped` or `Effect.provide` needed — resource management and Node.js services are handled internally.
+The library manages resources and Node.js services internally, so this example needs neither `Effect.scoped` nor `Effect.provide`.
 
-Quint CLI and compiled-evaluator subprocesses share the same scoped lifecycle. Normal completion removes exit and signal hooks; interruption, `SIGINT`, `SIGTERM`, or parent exit terminates the spawned process group on POSIX and the process tree with `taskkill` on Windows before propagating the signal. This prevents evaluator processes from being left behind after cancelled tests.
+Quint CLI and compiled-evaluator subprocesses share a scoped lifecycle. Normal completion removes exit and signal hooks. On interruption, `SIGINT`, `SIGTERM`, or parent exit, the library terminates the process group on POSIX or the process tree with `taskkill` on Windows before propagating the signal. Cancelled tests therefore clean up their evaluator processes.
+
+Action-pick schemas and schemas passed to `ItfOption` must be service-free codecs. The driver API does not accept a layer for schema decoder services.
 
 See [examples/counter/counter-effect.test.ts](examples/counter/counter-effect.test.ts) for a complete runnable vitest example.
 
-### Vitest Helpers
+### Vitest helpers
 
 Simple API helper (no Effect dependency needed):
 
@@ -181,24 +185,25 @@ quintIt(it.effect, "my test", {
 })
 ```
 
-The first argument is the test function from your own vitest/`@effect/vitest` instance — this avoids vitest instance collisions when the library and your project use different vitest versions. Both accept an optional fourth argument for timeout (default: 30s).
+Pass the test function from your own vitest/`@effect/vitest` instance as the first argument. This avoids instance collisions when your project and the library use different vitest versions. Both helpers accept a timeout as the optional fourth argument. The default is 30 seconds.
 
 ## API
 
 ### Simple API (`@firfi/quint-connect`)
 
-- **`defineDriver(schema, factory)`** — define a typed driver with per-field Standard Schema picks. `schema` maps action names to `{ fieldName: StandardSchema }`. `factory` returns handlers (with inferred pick types) + optional `getState`/`config`. Compile error if a handler is missing. Actions with no `nondet` picks use an empty schema: `{ Toggle: {} }`.
-- **`stateCheck(deserialize, compare)`** — helper that infers the state type from `deserialize` and contextually types `compare`'s parameters. Needed because TypeScript cannot infer generic type parameters across sibling callbacks in an object literal.
-- **`run(opts)`** — generate traces and replay them through a driver. Returns `Promise<{ tracesReplayed, seed }>`.
+- `defineDriver(schema, factory)`: define a typed driver with per-field Standard Schema picks. `schema` maps action names to `{ fieldName: StandardSchema }`. `factory` returns handlers with inferred pick types and optional `getState`/`config`. TypeScript reports an error if a handler is missing. Actions with no `nondet` picks use an empty schema: `{ Toggle: {} }`.
+- `stateCheck(deserialize, compare)`: helper that infers the state type from `deserialize` and contextually types `compare`'s parameters. Needed because TypeScript cannot infer generic type parameters across sibling callbacks in an object literal.
+- `run(opts)`: generate traces and replay them through a driver. Returns `Promise<{ tracesReplayed, seed }>`.
 
 ### Effect API (`@firfi/quint-connect/effect`)
 
-- **`defineDriver(schema, factory)`** — define a driver with per-field Effect Schema picks. Same shape as simple API but handlers return `Effect`.
-- **`stateCheck(deserialize, compare)`** — same as simple API but `deserialize` returns `Effect<S>`.
-- **`quintRun(opts)`** — generate traces via `quint run --mbt` and replay them through a driver. Returns `Effect<{ tracesReplayed, seed }>`.
-- **`generateTraces(opts)`** — just spawn quint and parse ITF traces without replaying.
-- **`ItfOption(schema)`** — Effect Schema that decodes Quint's Option variant to `A | undefined`.
-- **`ITFBigInt`**, **`ITFSet(item)`**, **`ITFMap(key, value)`** — ITF type schemas.
+- `defineDriver(schema, factory)`: define a driver with per-field Effect Schema picks. Same shape as simple API but handlers return `Effect`.
+- `stateCheck(deserialize, compare)`: same as simple API but `deserialize` returns `Effect<S>`.
+- `quintRun(opts)`: generate traces via `quint run --mbt` and replay them through a driver. Returns `Effect<{ tracesReplayed, seed }>`.
+- `quintRunWithTraceGeneration(opts)`: run with an injected `TraceGeneration` service for testing without subprocesses or files.
+- `generateTraces(opts)`: spawn quint and parse ITF traces without replaying.
+- `ItfOption(schema)`: Effect Schema that decodes Quint's Option variant to `A | undefined`.
+- `ITFBigInt`, `ITFSet(item)`, `ITFMap(key, value)`: ITF type schemas.
 
 ### `RunOptions`
 
@@ -220,7 +225,7 @@ Shared by `run`, `quintRun`, and `generateTraces`:
 | `invariants` | `string[]` | — | Run mode only: invariant names to check during simulation |
 | `witnesses` | `string[]` | — | Run mode only: witness names to report |
 | `verbose` | `boolean` | `false` | Sets `QUINT_VERBOSE=true`. Quint logs detailed simulation output to stderr. |
-| `traceDir` | `string` | temp dir | Directory to write ITF trace files. Files are kept after run. Useful for debugging — inspect generated traces when a test fails. |
+| `traceDir` | `string` | temp dir | Directory to write ITF trace files. Files are kept after run. Inspect the generated traces to debug a failing test. |
 | `compiledInput` | `string` | — | Run mode only: path to Quint's compiled Rust evaluator input. When present and readable, replay uses the compiled evaluator directly. |
 
 Named-test mode uses an escaped, anchored `quint test --match` expression, so only the requested test runs:
@@ -235,7 +240,7 @@ quintRun({
 
 `quint test` does not provide Quint's `--mbt` instrumentation. The selected Quint test must therefore store its replay action in the state as `{ tag: string, value: record }`; point the driver at that field with `config: () => ({ nondetPath: ["replayAction"] })`. Both generation modes use the same validated ITF and replay pipeline. Test mode accepts `maxSamples`; run-only fields such as `nTraces`, `maxSteps`, `init`, `step`, invariants, witnesses, and `compiledInput` are excluded by the public TypeScript contract.
 
-Executable selection is exact: `quintBin` overrides `QUINT_BIN`, which overrides `quint` on `PATH`. Only an unconfigured, missing PATH command falls back to `npx @informalsystems/quint`; an explicit missing executable fails without fallback. Backend selection is similarly explicit: `backend` overrides `QUINT_BACKEND`, then defaults to `typescript`, and an invalid environment value fails before temporary files or subprocesses are created.
+Executable selection is exact: `quintBin` overrides `QUINT_BIN`, which overrides `quint` on `PATH`. Only an unconfigured, missing PATH command falls back to `npx @informalsystems/quint`; an explicit missing executable fails without fallback. For backend selection, `backend` overrides `QUINT_BACKEND`, then defaults to `typescript`, and an invalid environment value fails before temporary files or subprocesses are created.
 
 `run` additionally accepts:
 
@@ -274,19 +279,19 @@ When using `statePath`, both `deserializeState` and `getState` should work with 
 
 Step 0 (the init state) is processed like any other action, matching the Rust [quint-connect](https://github.com/informalsystems/quint-connect) behavior. The `mbt::actionTaken` field determines the action name.
 
-With the **Rust backend** (`backend: "rust"`), init has a proper action name (e.g. `"Init"`) — define it in your action map if you want it dispatched. If it is not mapped, replay fails with `TraceReplayError`; if it is mapped, state comparison runs at step 0 too.
+With the Rust backend (`backend: "rust"`), init has an action name such as `"Init"`. Define it in your action map to dispatch it. If it is not mapped, replay fails with `TraceReplayError`; if it is mapped, state comparison runs at step 0 too.
 
-With the **TypeScript backend** (default), some traces report an empty `mbt::actionTaken` at step 0; only that empty placeholder is skipped. If the trace reports a non-empty action such as `"init"`, define that action in your map or replay fails with `TraceReplayError`.
+With the TypeScript backend (default), some traces report an empty `mbt::actionTaken` at step 0; only that empty placeholder is skipped. If the trace reports a non-empty action such as `"init"`, define that action in your map or replay fails with `TraceReplayError`.
 
-### Additional Exports
+### Additional exports
 
-**`@firfi/quint-connect/effect`** also exports: `ITFList`, `ITFTuple`, `ITFVariant`, `ITFUnserializable`, `ItfTrace`, `MbtMeta`, `UntypedTraceSchema`, `generateTraces`, `defaultConfig`.
+`@firfi/quint-connect/effect` also exports: `ITFList`, `ITFTuple`, `ITFVariant`, `ITFUnserializable`, `ItfTrace`, `MbtMeta`, `UntypedTraceSchema`, `generateTraces`, `TraceGeneration`, `traceGenerationLayer`, `defaultConfig`.
 
-**`@firfi/quint-connect`** also exports: `transformITFValue`, `defaultConfig`.
+`@firfi/quint-connect` also exports: `transformITFValue`, `defaultConfig`.
 
-**`@firfi/quint-connect/zod`** also exports: `TraceCodec`.
+`@firfi/quint-connect/zod` also exports: `TraceCodec`.
 
-### Error Handling
+### Error handling
 
 The library exports typed error classes for programmatic error handling:
 
@@ -298,7 +303,7 @@ The library exports typed error classes for programmatic error handling:
 | `QuintNotFoundError` | `quint` CLI not found |
 | `NoTracesError` | `quint run` produced no traces |
 
-**Simple API** — use `instanceof`:
+In the Simple API, use `instanceof`:
 
 ```ts
 import { run, StateMismatchError, TraceReplayError } from "@firfi/quint-connect"
@@ -312,7 +317,7 @@ try {
 }
 ```
 
-**Effect API** — use `catchTag`:
+In the Effect API, use `catchTag`:
 
 ```ts
 quintRun(opts).pipe(
@@ -335,9 +340,9 @@ The default `nTraces` is 10, which would generate 10 identical traces for a dete
 
 ### Backend
 
-The default backend is `"typescript"` (zero extra deps, works out of the box). Override with `backend: "rust"` for the more mature Rust evaluator (requires separate download).
+The default backend, `"typescript"`, requires no extra dependencies. Set `backend: "rust"` to use the more mature Rust evaluator, which requires a separate download.
 
-**Known issue:** `--backend typescript` corrupts `mbt::actionTaken` for specs where the step action is a single body (not `any { ... }` with named disjuncts). All states will show `actionTaken: "init"` instead of the actual action name. This is a [Quint bug](https://github.com/informalsystems/quint) in the TypeScript simulator's `Context.shift()` — it doesn't reset metadata between steps. Specs using `any { ... }` are unaffected.
+Known issue: `--backend typescript` corrupts `mbt::actionTaken` for specs where the step action is a single body (not `any { ... }` with named disjuncts). All states will show `actionTaken: "init"` instead of the actual action name. This is a [Quint bug](https://github.com/informalsystems/quint) in the TypeScript simulator's `Context.shift()`, which does not reset metadata between steps. Specs using `any { ... }` are unaffected.
 
 ## License
 

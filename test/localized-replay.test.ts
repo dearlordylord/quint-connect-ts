@@ -18,10 +18,9 @@ class DriverError extends Schema.TaggedError<DriverError>()("DriverError", {
   message: Schema.String
 }) {}
 
-class StateDecodeService extends Context.Tag("test/StateDecodeService")<
-  StateDecodeService,
-  { readonly decode: (raw: unknown) => Effect.Effect<{ readonly count: bigint }, StateDecodeError> }
->() {}
+class StateDecodeService extends Context.Service<StateDecodeService, {
+  readonly decode: (raw: unknown) => Effect.Effect<{ readonly count: bigint }, StateDecodeError>
+}>()("test/StateDecodeService") {}
 
 describe("localized replay decoding", () => {
   it.effect("decodes action, picks, and projected state into one replay step", () =>

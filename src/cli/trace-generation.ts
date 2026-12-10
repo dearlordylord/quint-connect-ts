@@ -12,9 +12,8 @@ export interface TraceGenerationService {
   ) => Effect.Effect<ReadonlyArray<ItfTrace>, QuintError | QuintNotFoundError>
 }
 
-export class TraceGeneration extends Context.Tag("@firfi/quint-connect/TraceGeneration")<
-  TraceGeneration,
-  TraceGenerationService
->() {}
+export class TraceGeneration extends Context.Service<TraceGeneration, TraceGenerationService>()(
+  "@firfi/quint-connect/TraceGeneration"
+) {}
 
 export const traceGenerationLayer = Layer.succeed(TraceGeneration, { generate: generateTraces })
