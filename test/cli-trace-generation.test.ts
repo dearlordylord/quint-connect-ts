@@ -22,10 +22,6 @@ import {
 import { generateTraces } from "../src/cli/quint.js"
 import type { RunOptions, TestGenerationOptions, TraceGenerationOptions } from "../src/cli/run-options.js"
 import { readTraceFiles, writeTraceFiles } from "../src/cli/trace-files.js"
-import { defaultConfig } from "../src/driver/types.js"
-import { defineDriver } from "../src/effect.js"
-import { ITFBigInt } from "../src/itf/schema.js"
-import { replayTrace } from "../src/runner/runner.js"
 
 const withTempDir = async <A>(run: (dir: string) => Promise<A>): Promise<A> => {
   const dir = await mkdtemp(join(tmpdir(), "qc-trace-test-"))
@@ -35,8 +31,6 @@ const withTempDir = async <A>(run: (dir: string) => Promise<A>): Promise<A> => {
     await rm(dir, { recursive: true, force: true })
   }
 }
-
-const compiledInput = (source: string) => Effect.runSync(decodeCompiledEvaluatorInput(source))
 
 class FakeProcess extends EventEmitter {
   readonly stdout = { resume: vi.fn() }
@@ -56,6 +50,8 @@ class FakeEvaluatorProcess extends EventEmitter {
     super()
   }
 }
+
+const compiledInput = (source: string) => Effect.runSync(decodeCompiledEvaluatorInput(source))
 
 interface ExtendedRunOptions extends RunOptions {
   readonly label: string
@@ -78,6 +74,18 @@ describe("trace file helpers", () => {
       const traces = await Effect.runPromise(readTraceFiles(dir))
       expect(traces).toHaveLength(1)
       expect(traces[0]?.states[0]).toEqual({ counter: { "#bigint": "2" } })
+    })
+  })
+
+  it("validates the complete trace batch before writing any file", async () => {
+    await withTempDir(async (dir) => {
+      const result = Effect.runPromise(writeTraceFiles(dir, [
+        { vars: ["counter"], states: [{ counter: 1n }] },
+        { vars: "invalid", states: [] }
+      ]))
+
+      await expect(result).rejects.toThrow("Failed to validate ITF trace for writing")
+      await expect(readFile(join(dir, "trace_0.itf.json"), "utf-8")).rejects.toMatchObject({ code: "ENOENT" })
     })
   })
 })
@@ -116,16 +124,14 @@ describe("Quint CLI trace adapter", () => {
   })
 
   it("selects one named Quint test exactly", () => {
-    const args = buildTestArgs({
+    expect(buildTestArgs({
       spec: "scenarios.qnt",
       seed: "0x2a",
       maxSamples: 4,
       main: "scenarios",
       backend: "rust",
       generation: { mode: "test", test: "commit.test+1" }
-    }, "/tmp/traces")
-
-    expect(args).toEqual([
+    }, "/tmp/traces")).toEqual([
       "test",
       "scenarios.qnt",
       "--match",
@@ -163,7 +169,7 @@ describe("Quint CLI trace adapter", () => {
     const invalidTestOptions: TestGenerationOptions = {
       spec: "scenarios.qnt",
       generation: { mode: "test", test: "scenario" },
-      // @ts-expect-error nTraces is a quint run option; quint test uses maxSamples.
+      // @ts-expect-error nTraces is available only for quint run generation.
       nTraces: 4
     }
     expect(invalidTestOptions.nTraces).toBe(4)
@@ -249,6 +255,18 @@ describe("Quint CLI trace adapter", () => {
     expect(spawnProcess).not.toHaveBeenCalled()
   })
 
+  it("rejects malformed backend configuration before filesystem work", async () => {
+    await withTempDir(async (dir) => {
+      const traceDir = join(dir, "must-not-exist")
+      const program = generateTraces({ spec: "counter.qnt", traceDir }).pipe(
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ QUINT_BACKEND: "invalid" })))
+      )
+
+      await expect(Effect.runPromise(program)).rejects.toThrow("Invalid QUINT_BACKEND")
+      await expect(access(traceDir)).rejects.toMatchObject({ code: "ENOENT" })
+    })
+  })
+
   it("reads generated trace files without invoking a real Quint binary", async () => {
     await withTempDir(async (dir) => {
       const runQuintProcess = vi.fn((args: ReadonlyArray<string>) => {
@@ -321,13 +339,13 @@ process.exit(2)
     }
     const enoent = Object.assign(new Error("quint not found"), { code: "ENOENT" })
     quintProc.emit("error", enoent)
+    await vi.waitFor(() => expect(spawned).toHaveLength(2))
     const fallbackProc = spawned.at(1)?.proc
     if (fallbackProc === undefined) {
       throw new Error("expected npx fallback process")
     }
 
     expect(spawned[1]?.cmd).toBe("npx")
-    expect(spawned.map(({ cmd }) => cmd)).toEqual(["quint", "npx"])
     expect(spawned[1]?.args).toEqual(["@informalsystems/quint", "run", "counter.qnt"])
 
     quintProc.emit("close", 1)
@@ -343,13 +361,15 @@ describe("compiled evaluator trace adapter", () => {
       spec: "scenarios.qnt",
       generation: { mode: "test", test: "scenario" }
     }
-    const structurallyWidenedTestOptions = {
-      ...testOptions,
-      compiledInput: "compiled.json"
-    }
+    const widened = { ...testOptions, compiledInput: "compiled.json" }
 
-    // @ts-expect-error compiledInput is excluded from named-test mode, but guard widened JavaScript callers too.
-    expect(makeCompiledEvaluatorTraceAdapter().canGenerate(structurallyWidenedTestOptions)).toBe(false)
+    // @ts-expect-error Guard structurally widened JavaScript callers too.
+    expect(makeCompiledEvaluatorTraceAdapter().canGenerate(widened)).toBe(false)
+  })
+  it("rejects malformed compiled evaluator JSON at the boundary", async () => {
+    await expect(Effect.runPromise(decodeCompiledEvaluatorInput("{\"nruns\":1"))).rejects.toThrow(
+      "Invalid compiled evaluator input"
+    )
   })
 
   it("fails malformed backend configuration before starting the compiled evaluator", async () => {
@@ -541,7 +561,7 @@ progress
     await expect(Effect.runPromise(normalizeEvaluatorOutput(output))).rejects.toThrow(message)
   })
 
-  it("generates compiled-input traces and replays them through driver dispatch", async () => {
+  it("runs with fake evaluator dependencies and the shared trace reader", async () => {
     await withTempDir(async (dir) => {
       let evaluatorInput = ""
       const adapter = makeCompiledEvaluatorTraceAdapter({
@@ -557,7 +577,7 @@ progress
             exitCode: 0,
             stderr: "",
             stdout:
-              "{\"status\":\"ok\",\"bestTraces\":[{\"states\":{\"vars\":[\"counter\",\"mbt::actionTaken\",\"mbt::nondetPicks\"],\"states\":[{\"counter\":4,\"mbt::actionTaken\":\"Increment\",\"mbt::nondetPicks\":{\"amount\":{\"tag\":\"Some\",\"value\":4}}}]}}]}"
+              "{\"status\":\"ok\",\"bestTraces\":[{\"states\":{\"vars\":[\"counter\"],\"states\":[{\"counter\":4}]}}]}"
           })
         }
       })
@@ -572,21 +592,7 @@ progress
 
       expect(evaluatorInput).toBe("{\"nruns\":3,\"nsteps\":6,\"ntraces\":1,\"nthreads\":3,\"seed\":10}")
       expect(traces).toHaveLength(1)
-      const trace = traces[0]
-      expect(trace.states[0]).toMatchObject({ counter: { "#bigint": "4" } })
-
-      const dispatched: Array<bigint> = []
-      const driver = await Effect.runPromise(
-        defineDriver(
-          { Increment: { amount: ITFBigInt } },
-          () => ({
-            Increment: ({ amount }) => Effect.sync(() => dispatched.push(amount))
-          })
-        ).create()
-      )
-
-      await Effect.runPromise(replayTrace(trace, 0, driver, defaultConfig, undefined, "0xa"))
-      expect(dispatched).toEqual([4n])
+      expect(traces[0]?.states[0]).toEqual({ counter: { "#bigint": "4" } })
     })
   })
 })

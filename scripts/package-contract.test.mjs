@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 
-import { validatePackageContract } from "./package-contract.mjs"
+import { parsePackageContractManifest, validatePackageContract } from "./package-contract.mjs"
 
 const packedFiles = new Set([
   "bin/intent.js",
@@ -18,7 +18,7 @@ const packedFiles = new Set([
   "dist/zod.js"
 ])
 
-const currentManifest = JSON.parse(
+const currentManifest = parsePackageContractManifest(
   await readFile(new URL("../package.json", import.meta.url), "utf8")
 )
 
@@ -32,6 +32,17 @@ test("rejects an export whose runtime file is absent", () => {
 
   assert.deepEqual(validatePackageContract(currentManifest, files), [
     "Export ./effect default target ./dist/effect.js is missing from the package"
+  ])
+})
+
+test("rejects an unsupported Node floor or Effect generation", () => {
+  assert.deepEqual(validatePackageContract({
+    ...currentManifest,
+    engines: { node: ">=20" },
+    dependencies: { ...currentManifest.dependencies, effect: "^3.19.15" }
+  }, packedFiles), [
+    "Node engine must be >=22.19.0, found >=20",
+    "Runtime and peer dependencies must target Effect ^4.1.4"
   ])
 })
 

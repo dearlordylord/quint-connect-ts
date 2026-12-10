@@ -11,7 +11,7 @@ import { TraceGeneration, traceGenerationLayer } from "../cli/trace-generation.j
 import type { ActionMap, Config, Driver } from "../driver/types.js"
 import { defaultConfig } from "../driver/types.js"
 import type { ItfTrace } from "../itf/schema.js"
-import { buildPicksDecoders, decodeReplayStep } from "./replay-actions.js"
+import { buildPicksDecoders, decodeReplayStep, extractReplayAction } from "./replay-actions.js"
 import { dispatchReplayAction } from "./replay-dispatch.js"
 import {
   actionContext,
@@ -49,7 +49,10 @@ export const replayTrace = <
 
     for (const [stepIndex, rawState] of trace.states.entries()) {
       const stepContext = { traceIndex, stepIndex }
-      const step = yield* decodeReplayStep(rawState, config, stepContext, stateCheck !== undefined)
+      const decodedStep = stateCheck === undefined
+        ? undefined
+        : yield* decodeReplayStep(rawState, config, stepContext)
+      const step = decodedStep ?? (yield* extractReplayAction(rawState, config.nondetPath ?? [], stepContext))
       const { action, nondetPicks } = step
       const context = actionContext(stepContext, action)
 
@@ -62,9 +65,9 @@ export const replayTrace = <
       const dispatchResult = yield* dispatchReplayAction(driver.actions, action, nondetPicks, context, picksDecoders)
       if (dispatchResult === "skipped") continue
 
-      if (stateCheck !== undefined) {
+      if (stateCheck !== undefined && decodedStep !== undefined) {
         yield* checkReplayState({
-          step,
+          step: decodedStep,
           driver,
           stateCheck,
           context,

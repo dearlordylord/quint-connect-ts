@@ -83,4 +83,16 @@ describe("trace generation policy", () => {
       }).mode
     ).toBe("test")
   })
+
+  it("rejects an empty named test before building CLI arguments", async () => {
+    const policy = resolveTraceGenerationPolicy({
+      spec: "scenarios.qnt",
+      generation: { mode: "test", test: "" }
+    })
+
+    await expect(Effect.runPromise(policy.buildCliArgs("/tmp").pipe(Effect.flip))).resolves.toMatchObject({
+      _tag: "QuintError",
+      message: expect.stringContaining("test name")
+    })
+  })
 })

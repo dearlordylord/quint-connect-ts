@@ -5,10 +5,10 @@ import { validatePackedConsumerGraph } from "./packed-consumer-graph.mjs"
 
 const packedManifest = {
   name: "@firfi/quint-connect",
-  version: "2.0.2-effect4.1",
+  version: "3.0.0",
   dependencies: {
     "@firfi/itf-trace-parser": "0.2.0-effect4.1",
-    effect: "4.1.4"
+    effect: "^4.1.4"
   }
 }
 
@@ -27,7 +27,7 @@ const validTree = {
   dependencies: {
     "@firfi/quint-connect": {
       dependencies: { "@firfi/itf-trace-parser": parser, effect },
-      version: "2.0.2-effect4.1"
+      version: "3.0.0"
     },
     unrelated: {
       dependencies: { effect },
@@ -104,4 +104,42 @@ test("rejects missing Effect and parser peer paths before runtime identity check
   assert.ok(problems.some((problem) => problem.includes("packed package direct Effect runtime path is missing or invalid")))
   assert.ok(problems.some((problem) => problem.includes("published parser peer path is missing or invalid")))
   assert.ok(problems.some((problem) => problem.includes("Effect dependency node path is missing or invalid")))
+})
+
+const treeWithEffect = (version) => {
+  const runtime = { version, path: `/consumer/node_modules/.pnpm/effect@${version}/node_modules/effect` }
+  return {
+    dependencies: {
+      "@firfi/quint-connect": {
+        version: packedManifest.version,
+        dependencies: {
+          effect: runtime,
+          "@firfi/itf-trace-parser": { ...parser, dependencies: { effect: runtime } }
+        }
+      }
+    }
+  }
+}
+
+test("accepts a newer compatible Effect release", () => {
+  assert.deepEqual(validatePackedConsumerGraph(treeWithEffect("4.2.1"), packedManifest), [])
+})
+
+test("rejects Effect releases outside the supported range", () => {
+  for (const version of ["3.22.6", "4.1.3", "5.0.0", "4.2.0-rc.1"]) {
+    const problems = validatePackedConsumerGraph(treeWithEffect(version), packedManifest)
+    assert.ok(problems.some((problem) => problem.includes("packed package resolved Effect")), version)
+  }
+})
+
+test("rejects a consumer using a different copy of the same Effect version", () => {
+  const tree = {
+    dependencies: {
+      ...validTree.dependencies,
+      effect: { ...effect, path: "/consumer/other/node_modules/effect" }
+    }
+  }
+  assert.ok(validatePackedConsumerGraph(tree, packedManifest).includes(
+    "consumer and packed package do not resolve to the same Effect runtime"
+  ))
 })

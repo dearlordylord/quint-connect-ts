@@ -70,11 +70,9 @@ export const normalizeEvaluatorOutput = (
     const success = yield* Schema.decodeUnknownEffect(EvaluatorSuccessOutput)(parsedJson).pipe(
       Effect.mapError(invalidEvaluatorOutput)
     )
-    const traces: ReadonlyArray<ItfTraceJson> = success.bestTraces.map(({ states }) => ({
+    return success.bestTraces.map(({ states }) => ({
       vars: states.vars,
       states: states.states,
       ...(!Object.hasOwn(states, "#meta") ? {} : { "#meta": states["#meta"] })
     }))
-
-    return traces
   })

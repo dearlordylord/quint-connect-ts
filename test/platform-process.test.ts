@@ -83,6 +83,25 @@ class FakeEvaluatorProcess extends EventEmitter {
 }
 
 describe("platform process boundary", () => {
+  it("reports a synchronous spawn failure without installing lifecycle hooks", async () => {
+    const platform = makeBoundary("linux")
+    const result = Effect.runPromise(
+      runManagedProcess({
+        processBoundary: platform.boundary,
+        spawn: () => {
+          throw new Error("spawn failed synchronously")
+        },
+        captureResult: () => () => undefined
+      }).pipe(Effect.flip)
+    )
+
+    await expect(result).resolves.toMatchObject({
+      _tag: "ProcessStartError",
+      message: "spawn failed synchronously"
+    })
+    expect(platform.exitListeners).toEqual([])
+    expect(platform.killProcess).not.toHaveBeenCalled()
+  })
   it("shares close, startup-error, and lifecycle handling across subprocess adapters", async () => {
     const platform = makeBoundary("linux")
     const completed = new FakeProcess(90)
@@ -153,6 +172,43 @@ describe("platform process boundary", () => {
     expect(platform.exitListeners).toEqual([])
   })
 
+  it("settles close/error races once without killing a normally closed process", async () => {
+    const platform = makeBoundary("linux")
+    const child = new FakeProcess(94)
+    const result = Effect.runPromise(runManagedProcess({
+      processBoundary: platform.boundary,
+      spawn: () => child,
+      captureResult: () => (exitCode) => exitCode
+    }))
+
+    child.emit("close", 0)
+    child.emit("error", new Error("late channel error"))
+
+    await expect(result).resolves.toBe(0)
+    expect(platform.killProcess).not.toHaveBeenCalled()
+    expect(platform.exitListeners).toEqual([])
+  })
+
+  it("settles error/close races once and releases lifecycle hooks", async () => {
+    const platform = makeBoundary("linux")
+    const child = new FakeProcess(95)
+    const result = Effect.runPromise(
+      runManagedProcess({
+        processBoundary: platform.boundary,
+        spawn: () => child,
+        captureResult: () => (exitCode) => exitCode
+      }).pipe(Effect.flip)
+    )
+
+    child.emit("error", new Error("channel failed first"))
+    child.emit("close", 1)
+
+    await expect(result).resolves.toMatchObject({
+      _tag: "ProcessStartError",
+      message: "channel failed first"
+    })
+    expect(platform.exitListeners).toEqual([])
+  })
   it("selects POSIX command names, evaluator names, and detached process groups", () => {
     const { boundary } = makeBoundary("linux")
 
@@ -190,6 +246,7 @@ describe("platform process boundary", () => {
 
     spawned[0]?.process.emit("error", Object.assign(new Error("missing"), { code: "ENOENT" }))
     spawned[0]?.process.emit("close", 1)
+    await vi.waitFor(() => expect(spawned).toHaveLength(2))
     spawned[1]?.process.emit("close", 0)
 
     await expect(result).resolves.toEqual({ exitCode: 0, stderr: "" })
@@ -209,7 +266,9 @@ describe("platform process boundary", () => {
     const fiber = Effect.runFork(run(["run", "counter.qnt"], false))
 
     spawned[0]?.emit("error", Object.assign(new Error("missing"), { code: "ENOENT" }))
+    await vi.waitFor(() => expect(spawned).toHaveLength(2))
     const interrupted = Effect.runPromise(Fiber.interrupt(fiber))
+    await vi.waitFor(() => expect(platform.commands).toHaveLength(1))
 
     expect(platform.commands[0]).toMatchObject({
       command: "taskkill",
@@ -232,6 +291,7 @@ describe("platform process boundary", () => {
     expect(platform.signalListeners.get("SIGINT")).toEqual([])
     expect(platform.signalListeners.get("SIGTERM")).toEqual([])
     expect(platform.removeExitListener).toHaveBeenCalledOnce()
+    expect(platform.killProcess).not.toHaveBeenCalled()
   })
 
   it("removes its exit listener after a handled startup failure", async () => {
@@ -242,7 +302,7 @@ describe("platform process boundary", () => {
 
     child.emit("error", new Error("permission denied"))
 
-    await expect(result).rejects.toMatchObject({ _tag: "QuintNotFoundError" })
+    await expect(result).rejects.toThrow("Failed to start quint")
     expect(platform.exitListeners).toEqual([])
     expect(platform.signalListeners.get("SIGINT")).toEqual([])
     expect(platform.signalListeners.get("SIGTERM")).toEqual([])
@@ -260,6 +320,19 @@ describe("platform process boundary", () => {
     expect(removeExitListener).toHaveBeenCalledOnce()
     expect(platform.signalListeners.get("SIGINT")).toEqual([])
     expect(platform.signalListeners.get("SIGTERM")).toEqual([])
+  })
+
+  it("terminates a process tree at most once across repeated cleanup", async () => {
+    const platform = makeBoundary("linux")
+    const lifecycle = platform.boundary.makeLifecycle(() => ({ pid: 44 }))
+
+    await Effect.runPromise(lifecycle.interrupt)
+    await Effect.runPromise(lifecycle.interrupt)
+    lifecycle.complete()
+
+    expect(platform.killProcess).toHaveBeenCalledTimes(1)
+    expect(platform.killProcess).toHaveBeenCalledWith(-44, "SIGKILL")
+    expect(platform.removeExitListener).toHaveBeenCalledTimes(1)
   })
 
   it("terminates a Windows process tree with taskkill when interrupted", async () => {
@@ -296,6 +369,7 @@ describe("platform process boundary", () => {
       makeRunEvaluatorProcess(spawnProcess, boundary)("C:\\quint_evaluator.exe", "{}")
     )
     const interrupted = Effect.runPromise(Fiber.interrupt(fiber))
+    await vi.waitFor(() => expect(commands).toHaveLength(1))
 
     expect(spawnProcess).toHaveBeenCalledWith(
       "C:\\quint_evaluator.exe",
@@ -315,7 +389,7 @@ describe("platform process boundary", () => {
 
     process.emit("error", new Error("not executable"))
 
-    await expect(result).rejects.toMatchObject({ _tag: "QuintNotFoundError" })
+    await expect(result).rejects.toThrow("Failed to start Rust evaluator")
     expect(platform.exitListeners).toEqual([])
     expect(platform.removeExitListener).toHaveBeenCalledOnce()
   })

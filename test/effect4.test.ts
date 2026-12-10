@@ -24,12 +24,12 @@ class StateDecodeService extends Context.Service<StateDecodeService, {
 
 const withTraceDir = <A, E, R>(use: (traceDir: string) => Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
-    Effect.promise(() => mkdtemp(join(tmpdir(), "quint-connect-rc-"))),
+    Effect.promise(() => mkdtemp(join(tmpdir(), "quint-connect-effect4-"))),
     use,
     (traceDir) => Effect.promise(() => rm(traceDir, { recursive: true, force: true }))
   )
 
-describe("Effect 4 RC compatibility", () => {
+describe("Effect 4 compatibility", () => {
   it.effect("preserves driver service requirements through quintRun", () =>
     Effect.gen(function*() {
       const recorded: Array<string> = []

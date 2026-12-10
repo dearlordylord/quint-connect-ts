@@ -1,33 +1,24 @@
 # @firfi/quint-connect
 
-## 2.0.2-effect4.3
+## 3.0.0
+
+### Major Changes
+
+- Make Effect 4 the main release line. Runtime and peer dependencies accept `effect@^4.1.4`; Effect 3 consumers must stay on version 2.x.
+- Require Node.js 22.19.0 or newer. Update Effect schema codecs and service definitions for Effect 4, with `@effect/vitest@^4.1.4` and Vitest 5.1.0.
+- Retire the separate `effect-4` development branch and exit the `effect4` prerelease channel. Preserve the latest mainline trace-generation, replay, process-lifecycle, and package-validation improvements.
+
+## 2.1.1
 
 ### Patch Changes
 
-- 495a564: Move the Effect 4 line from the `4.0.0-rc.112` release candidate to the stable exact `4.1.4` Effect peer and runtime contract, with Effect Vitest `4.1.4` and its compatible Vitest `5.1.0`. Stable Effect renamed `Config.literals` to `Config.Literals`; the `QUINT_BACKEND` config now uses the new name, so the package loads on stable Effect 4.
+- b30b551: Correct the bundled Effect 3 setup examples and pin compatible test tooling. Strengthen packed-consumer release checks with lossless huge-integer replay through both APIs and strict public TypeScript consumer validation.
 
-## 2.0.2-effect4.2
+## 2.1.0
 
-### Patch Changes
+### Minor Changes
 
-- b6daf2d: Upgrade the Effect 4 prerelease line to the exact `4.0.0-rc.112` Effect peer and runtime contract, including its Effect Vitest, exact compatible Vitest `4.1.11` selection, and Node.js `>=22.19.0` floor.
-
-## 2.0.2-effect4.1
-
-### Patch Changes
-
-- fec9e12: Centralize trace-generation mode policy, fail fast on malformed `QUINT_BACKEND`, and share scoped subprocess lifecycle handling across the Quint CLI and Rust evaluator adapters.
-- 7361c00: Adopt `@firfi/itf-trace-parser` 0.2.0-effect4.1 and its hardened Effect schema typings. Effect action-pick schemas and `ItfOption` now explicitly require service-free codecs, matching the existing runtime contract, while map, tuple, and variant schemas retain precise encoded types. Also add isolated packed-consumer publish checks for Node 22 and Bun 1.3.14.
-- aa9884f: Add injectable Effect trace generation and exact named `quint test` replay mode.
-- a0d05fa: Preserve evaluator integers losslessly on Node.js 22+ and make Quint subprocess lifecycle handling cross-platform.
-- 386e6fc: Allow callers to pin the Quint executable with `quintBin` or `QUINT_BIN`, preserve the extendable `RunOptions` interface, and expose strict generation-mode option unions.
-- 265c794: Unify replay-step decoding and preserve typed state-check errors and Effect service requirements.
-
-## 2.0.2-effect4.0
-
-### Patch Changes
-
-- Restore feature and package parity with the Effect 3 release line while upgrading the Effect 4 prerelease to `4.0.0-beta.99`.
+- 6d994ac: Prepare the additive 2.1.0 Effect 3 release while preserving existing run-mode APIs across the vanilla, Effect, and Vitest entrypoints. Require Node.js 22+ for lossless evaluator decoding, add strict named-test generation and executable/backend precedence, localize replay error context, and manage Quint CLI and compiled-evaluator subprocesses with a shared cross-platform lifecycle.
 
 ## 2.0.1
 

@@ -1,3 +1,5 @@
+import { Schema } from "effect"
+
 const requiredExports = {
   ".": { default: "./dist/index.js", types: "./dist/index.d.ts" },
   "./effect": { default: "./dist/effect.js", types: "./dist/effect.d.ts" },
@@ -8,8 +10,47 @@ const requiredExports = {
 
 const packagePath = (target) => target.startsWith("./") ? target.slice(2) : target
 
-export const validatePackageContract = (manifest, packedFiles) => {
+const ExportTargets = Schema.Struct({
+  default: Schema.optional(Schema.String),
+  types: Schema.optional(Schema.String)
+})
+
+const PackageContractManifest = Schema.Struct({
+  name: Schema.optional(Schema.String),
+  version: Schema.optional(Schema.String),
+  engines: Schema.optional(Schema.Struct({ node: Schema.optional(Schema.String) })),
+  exports: Schema.optional(Schema.Record(Schema.String, ExportTargets)),
+  bin: Schema.optional(Schema.Struct({ intent: Schema.optional(Schema.String) })),
+  dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  peerDependenciesMeta: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ optional: Schema.optional(Schema.Boolean) }))),
+  devDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String))
+})
+
+const decodeManifest = Schema.decodeUnknownSync(PackageContractManifest)
+
+export const decodePackageContractManifestJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PackageContractManifest)
+)
+
+export const parsePackageContractManifest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(PackageContractManifest)
+)
+
+export const validatePackageContract = (input, packedFiles) => {
+  const manifest = decodeManifest(input)
   const problems = []
+
+  if (manifest.engines?.node !== ">=22.19.0") {
+    problems.push(`Node engine must be >=22.19.0, found ${String(manifest.engines?.node)}`)
+  }
+  if (
+    typeof manifest.dependencies?.effect !== "string"
+    || manifest.dependencies.effect !== "^4.1.4"
+    || manifest.peerDependencies?.effect !== "^4.1.4"
+  ) {
+    problems.push("Runtime and peer dependencies must target Effect ^4.1.4")
+  }
 
   for (const [entrypoint, expectedTargets] of Object.entries(requiredExports)) {
     const actualTargets = manifest.exports?.[entrypoint]

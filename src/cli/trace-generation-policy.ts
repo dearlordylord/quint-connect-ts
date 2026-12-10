@@ -1,4 +1,4 @@
-import { Config, Effect } from "effect"
+import { Config, Effect, Schema } from "effect"
 
 import { QuintError } from "./errors.js"
 import type { RunGenerationOptions, TestGenerationOptions, TraceGenerationOptions } from "./run-options.js"
@@ -116,17 +116,23 @@ export const buildRunArgs = (
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
+const resolveTestName = (test: string): Effect.Effect<string, QuintError> =>
+  Schema.decodeUnknownEffect(Schema.String.check(Schema.isNonEmpty()))(test).pipe(
+    Effect.mapError((error) => new QuintError({ message: `Invalid Quint test name: ${error}` }))
+  )
+
 const buildTestArgsWithBackend = (
   opts: TestGenerationOptions,
   outDir: string,
-  backend: "typescript" | "rust"
+  backend: "typescript" | "rust",
+  testName: string
 ): ReadonlyArray<string> => {
   const maxSamples = opts.maxSamples ?? DEFAULT_TEST_MAX_SAMPLES
   const args: Array<string> = [
     "test",
     opts.spec,
     "--match",
-    `^${escapeRegex(opts.generation.test)}$`,
+    `^${escapeRegex(testName)}$`,
     "--max-samples",
     String(maxSamples),
     "--out-itf",
@@ -148,7 +154,14 @@ const buildTestArgsWithBackend = (
 export const buildTestArgs = (
   opts: TestGenerationOptions,
   outDir: string
-): ReadonlyArray<string> => buildTestArgsWithBackend(opts, outDir, Effect.runSync(resolveBackend(opts)))
+): ReadonlyArray<string> =>
+  Effect.runSync(
+    Effect.gen(function*() {
+      const backend = yield* resolveBackend(opts)
+      const testName = yield* resolveTestName(opts.generation.test)
+      return buildTestArgsWithBackend(opts, outDir, backend, testName)
+    })
+  )
 
 export const resolveTraceGenerationPolicy = (
   opts: TraceGenerationOptions
@@ -159,7 +172,11 @@ export const resolveTraceGenerationPolicy = (
       command: "quint test",
       options: opts,
       buildCliArgs: (outDir) =>
-        Effect.map(resolveBackend(opts), (backend) => buildTestArgsWithBackend(opts, outDir, backend))
+        Effect.gen(function*() {
+          const backend = yield* resolveBackend(opts)
+          const testName = yield* resolveTestName(opts.generation.test)
+          return buildTestArgsWithBackend(opts, outDir, backend, testName)
+        })
     }
   }
   return {

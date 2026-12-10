@@ -1,5 +1,6 @@
-import { Context, Effect, Layer } from "effect"
+import { Context, Layer } from "effect"
 
+import type { Effect } from "effect"
 import type { ItfTrace } from "../itf/schema.js"
 import type { QuintError, QuintNotFoundError } from "./errors.js"
 import { generateTraces } from "./quint.js"
@@ -15,12 +16,4 @@ export class TraceGeneration extends Context.Service<TraceGeneration, TraceGener
   "@firfi/quint-connect/TraceGeneration"
 ) {}
 
-export const traceGenerationLayer = Layer.sync(
-  TraceGeneration,
-  () =>
-    TraceGeneration.of({
-      generate: Effect.fn("TraceGeneration.generate")(function*(opts: TraceGenerationOptions) {
-        return yield* generateTraces(opts)
-      })
-    })
-)
+export const traceGenerationLayer = Layer.succeed(TraceGeneration, { generate: generateTraces })

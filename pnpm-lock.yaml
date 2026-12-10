@@ -18,7 +18,7 @@ importers:
         specifier: ^7.0.6
         version: 7.0.6
       effect:
-        specifier: 4.1.4
+        specifier: ^4.1.4
         version: 4.1.4
     devDependencies:
       '@changesets/cli':
@@ -31,7 +31,7 @@ importers:
         specifier: ^0.73.1
         version: 0.73.1
       '@effect/vitest':
-        specifier: 4.1.4
+        specifier: ^4.1.4
         version: 4.1.4(effect@4.1.4)(vitest@5.1.0(@types/node@25.3.5)(vite@7.3.1(@types/node@25.3.5)(yaml@2.9.0)))
       '@eslint/compat':
         specifier: ^2.0.2
@@ -87,6 +87,9 @@ importers:
       madge:
         specifier: ^8.0.0
         version: 8.0.0(typescript@5.9.3)
+      semver:
+        specifier: ^7.7.3
+        version: 7.7.4
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -6076,11 +6079,11 @@ snapshots:
   vite@7.3.1(@types/node@25.3.5)(yaml@2.9.0):
     dependencies:
       esbuild: 0.27.3
-      fdir: 6.5.0(picomatch@4.0.3)
-      picomatch: 4.0.3
+      fdir: 6.5.0(picomatch@4.0.7)
+      picomatch: 4.0.7
       postcss: 8.5.8
       rollup: 4.59.0
-      tinyglobby: 0.2.15
+      tinyglobby: 0.2.17
     optionalDependencies:
       '@types/node': 25.3.5
       fsevents: 2.3.3

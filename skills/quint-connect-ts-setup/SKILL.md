@@ -11,7 +11,7 @@ description: >
   state checking.
 type: core
 library: quint-connect-ts
-library_version: "Effect 3 (@latest) / Effect 4.1.4 (@effect4)"
+library_version: "3.0.0 (Effect 4)"
 sources:
   - "dearlordylord/quint-connect-ts:README.md"
   - "dearlordylord/quint-connect-ts:src/simple.ts"
@@ -27,24 +27,15 @@ sources:
 
 ## Prerequisites
 
-- Node.js 22.19.0+ (for lossless evaluator JSON decoding and the Effect 4 runtime cohort)
+- Node.js 22.19.0+ (for lossless evaluator JSON decoding)
 - ESM project (`"type": "module"` in package.json)
 - Quint CLI on PATH (`npx @informalsystems/quint` works without global install)
 
-## Effect 3 vs Effect 4
+## Effect compatibility
 
-**This section only applies if the project already uses `effect` as a dependency.** If using the Simple API (no Effect dependency), skip this — the Simple API is identical across both versions.
+Version 3 targets Effect `^4.1.4` and is released from `master`. Install `@firfi/quint-connect` for Effect 4 projects. Effect 3 projects must stay on `@firfi/quint-connect@^2`.
 
-Two npm dist-tags are published:
-
-| Project's Effect version | Install command | npm dist-tag |
-|---|---|---|
-| `effect@^3` (Effect 3) | `pnpm add -D @firfi/quint-connect@latest` | `@latest` (default) |
-| `effect@4.1.4` (Effect 4) | `pnpm add -D @firfi/quint-connect@effect4 effect@4.1.4` | `@effect4` |
-
-Match the package line to the project's Effect version. The `effect4` line requires exact `effect@4.1.4`; another Effect 4 version can cause peer conflicts or runtime errors. Its Effect Vitest helper is tested with exact `@effect/vitest@4.1.4` and `vitest@5.1.0`.
-
-The Effect API example below targets Effect 4. For Effect 3, use the `latest` package and its documentation. The Simple API is the same on both lines.
+The former `effect4` dist-tag is retired. The Simple API keeps the same call shape across versions.
 
 ## Setup -- Simple API (recommended default)
 
@@ -109,9 +100,9 @@ describe("Counter MBT", () => {
 ## Setup -- Effect API
 
 ```bash
-pnpm add -D @firfi/quint-connect@effect4 effect@4.1.4
+pnpm add -D @firfi/quint-connect effect@^4.1.4
 # For Effect vitest helper:
-pnpm add -D @effect/vitest@4.1.4 vitest@5.1.0
+pnpm add -D @effect/vitest@^4.1.4 vitest@5.1.0
 ```
 
 ```ts
@@ -313,9 +304,9 @@ The simple API (`@firfi/quint-connect`) uses Standard Schema (Zod, Valibot). The
 
 Source: package.json exports
 
-### Effect 4 runtime services
+### Runtime services
 
-`quintRun` manages its own Node.js services and scoped resources. Call `Effect.runPromise(quintRun(opts))` directly; the Effect 4 setup needs no separate `@effect/platform-node` dependency or `NodeContext.layer`.
+`quintRun` manages its own Node.js services and scoped resources. Call `Effect.runPromise(quintRun(opts))` directly; consumers need no separate `@effect/platform-node` dependency or `NodeContext.layer`.
 
 Source: README.md, src/runner/runner.ts
 

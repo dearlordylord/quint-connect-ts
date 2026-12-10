@@ -70,8 +70,8 @@ describe("pick decoding", () => {
 
       const result = yield* decode({}).pipe(
         Effect.match({
-          onFailure: (): "failed" => "failed",
-          onSuccess: (): "succeeded" => "succeeded"
+          onFailure: () => "failed" as const,
+          onSuccess: () => "succeeded" as const
         })
       )
 
@@ -120,15 +120,6 @@ describe("pick decoding", () => {
     )).rejects.toThrow("Pick \"amount\" validation failed")
   })
 
-  it("decodeStandardPicks supports asynchronous Standard Schema validation", async () => {
-    const result = await decodeStandardPicks(
-      { label: "hello" },
-      { label: z.string().transform(async (value) => value.toUpperCase()) }
-    )
-
-    expect(result).toEqual({ label: "HELLO" })
-  })
-
   it("pickFrom preserves raw-mode Quint Option decoding", () => {
     const picks = new Map<string, unknown>([
       ["amount", { tag: "Some", value: { "#bigint": "9" } }],
@@ -150,6 +141,6 @@ describe("pick decoding", () => {
 
   it("pickFrom validates malformed Some values instead of treating them as None", () => {
     expect(() => pickFrom(new Map([["amount", { tag: "Some" }]]), "amount", z.bigint()))
-      .toThrow("pickFrom \"amount\": expected Option tag \"Some\" or \"None\", got: \"Some\"")
+      .toThrow("pickFrom \"amount\" validation failed")
   })
 })

@@ -1,4 +1,4 @@
-import { Effect, Schema, SchemaGetter } from "effect"
+import { Effect, Schema } from "effect"
 
 import { QuintError } from "./errors.js"
 import type { RunGenerationOptions } from "./run-options.js"
@@ -13,48 +13,36 @@ interface PatchedCompiledInput {
   readonly seedHex: string
 }
 
-const RuntimeFields = Schema.Struct({
+interface CompiledEvaluatorInput {
+  readonly source: string
+  readonly runtime: {
+    readonly nruns?: number | undefined
+    readonly nsteps?: number | undefined
+    readonly ntraces?: number | undefined
+    readonly nthreads?: number | undefined
+  }
+}
+
+const CompiledEvaluatorRuntime = Schema.Struct({
   nruns: Schema.optional(Schema.Number),
   nsteps: Schema.optional(Schema.Number),
   ntraces: Schema.optional(Schema.Number),
   nthreads: Schema.optional(Schema.Number)
 })
 
-const CompiledEvaluatorInputValue = Schema.Struct({
-  source: Schema.String,
-  runtime: RuntimeFields
-})
-
-const runtimeInteger = (source: string, pattern: RegExp): number | undefined => {
-  const value = pattern.exec(source)?.[1]
-  return value === undefined ? undefined : Number(value)
-}
-
-const CompiledEvaluatorInput = Schema.String.pipe(
-  Schema.decodeTo(
-    Schema.toType(CompiledEvaluatorInputValue),
-    {
-      decode: SchemaGetter.transform((source) => ({
-        source,
-        runtime: {
-          nruns: runtimeInteger(source, /"nruns":\s*(\d+)/),
-          nsteps: runtimeInteger(source, /"nsteps":\s*(\d+)/),
-          ntraces: runtimeInteger(source, /"ntraces":\s*(\d+)/),
-          nthreads: runtimeInteger(source, /"nthreads":\s*(\d+)/)
-        }
-      })),
-      encode: SchemaGetter.transform((input) => input.source)
-    }
-  )
-)
-
-type CompiledEvaluatorInput = typeof CompiledEvaluatorInput.Type
-
 export const decodeCompiledEvaluatorInput = (
   input: unknown
 ): Effect.Effect<CompiledEvaluatorInput, QuintError> =>
-  Schema.decodeUnknownEffect(CompiledEvaluatorInput)(input).pipe(
-    Effect.mapError((error) => new QuintError({ message: `Invalid compiled evaluator input: ${error}` }))
+  Schema.decodeUnknownEffect(Schema.String)(input).pipe(
+    Effect.mapError((error) => new QuintError({ message: `Invalid compiled evaluator input: ${error}` })),
+    Effect.flatMap((source) =>
+      source.trimStart().startsWith("{")
+        ? Schema.decodeUnknownEffect(Schema.fromJsonString(CompiledEvaluatorRuntime))(source).pipe(
+          Effect.mapError((error) => new QuintError({ message: `Invalid compiled evaluator input: ${error}` })),
+          Effect.map((runtime) => ({ source, runtime }))
+        )
+        : Effect.succeed({ source, runtime: {} })
+    )
   )
 
 const parseSeed: (seed: string) => bigint = BigInt

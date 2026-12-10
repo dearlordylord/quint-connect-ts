@@ -39,7 +39,7 @@ const formatIssues = (issues: ReadonlyArray<StandardSchemaV1.Issue>): string =>
 
 const QuintSomePick = Schema.Struct({
   tag: Schema.Literal("Some"),
-  value: Schema.Unknown
+  value: Schema.optional(Schema.Unknown)
 })
 const QuintNonePick = Schema.Struct({
   tag: Schema.Literal("None"),

@@ -24,16 +24,16 @@ pnpm add @firfi/quint-connect
 # If using Zod ITF schemas (ITFBigInt, ITFSet, ITFMap) — requires Zod 4+:
 pnpm add zod
 
-# For the Effect 4 prerelease API (npm latest remains on Effect 3):
-pnpm add @firfi/quint-connect@effect4 effect@4.1.4
+# For Effect API:
+pnpm add @firfi/quint-connect effect@^4.1.4
 
 # For Effect vitest helper (quintIt):
-pnpm add -D @effect/vitest@4.1.4 vitest@5.1.0
+pnpm add -D @effect/vitest@^4.1.4 vitest@5.1.0
 ```
 
-The `effect4` prerelease line targets Effect `4.1.4`. The Effect-aware Vitest helper is tested with the exact compatible `vitest@5.1.0` release. The untagged `latest` package continues to distribute the Effect 3 build.
+**Requirements:** Node.js 22.19.0+, ESM (`"type": "module"` in package.json), and the [Quint CLI](https://github.com/informalsystems/quint). Version 3 targets Effect `^4.1.4`. Effect 3 consumers can keep using `@firfi/quint-connect@^2`.
 
-**Requirements:** Node.js 22.19.0+ (for lossless evaluator JSON decoding and the Effect 4 runtime cohort), ESM (`"type": "module"` in package.json), and the [Quint CLI](https://github.com/informalsystems/quint). The launcher uses `quintBin`, then `QUINT_BIN`, then `quint` on `PATH`; only when the default `PATH` lookup fails does it fall back to `npx @informalsystems/quint`.
+`master` is the Effect 4 development branch. The former `effect-4` branch and its prerelease channel are retired. See [the version 3 migration guide](docs/migrate-to-v3.md).
 
 ## Usage
 
@@ -153,7 +153,9 @@ console.log(result.tracesReplayed, result.seed)
 
 No `Effect.scoped` or `Effect.provide` needed — resource management and Node.js services are handled internally.
 
-Action-pick schemas and schemas passed to `ItfOption` must be service-free codecs. Decoding happens inside the driver boundary, which does not accept a layer for schema services.
+Quint CLI and compiled-evaluator subprocesses share the same scoped lifecycle. Normal completion removes exit and signal hooks; interruption, `SIGINT`, `SIGTERM`, or parent exit terminates the spawned process group on POSIX and the process tree with `taskkill` on Windows before propagating the signal. This prevents evaluator processes from being left behind after cancelled tests.
+
+Action-pick schemas and schemas passed to `ItfOption` must be service-free codecs. The driver API does not accept a layer for schema decoder services.
 
 See [examples/counter/counter-effect.test.ts](examples/counter/counter-effect.test.ts) for a complete runnable vitest example.
 
@@ -198,7 +200,7 @@ The first argument is the test function from your own vitest/`@effect/vitest` in
 - **`defineDriver(schema, factory)`** — define a driver with per-field Effect Schema picks. Same shape as simple API but handlers return `Effect`.
 - **`stateCheck(deserialize, compare)`** — same as simple API but `deserialize` returns `Effect<S>`.
 - **`quintRun(opts)`** — generate traces via `quint run --mbt` and replay them through a driver. Returns `Effect<{ tracesReplayed, seed }>`.
-- **`quintRunWithTraceGeneration(opts)`** — the injectable orchestration variant. It requires the `TraceGeneration` Effect service; provide a fake layer to test generation and replay without subprocesses or files.
+- **`quintRunWithTraceGeneration(opts)`** — run with an injected `TraceGeneration` service for testing without subprocesses or files.
 - **`generateTraces(opts)`** — just spawn quint and parse ITF traces without replaying.
 - **`ItfOption(schema)`** — Effect Schema that decodes Quint's Option variant to `A | undefined`.
 - **`ITFBigInt`**, **`ITFSet(item)`**, **`ITFMap(key, value)`** — ITF type schemas.
@@ -236,7 +238,9 @@ quintRun({
 })
 ```
 
-`quint test` does not provide Quint's `--mbt` instrumentation. The selected Quint run must therefore store its replay action in the state as `{ tag: string, value: record }`; point the driver at that field with `config: () => ({ nondetPath: ["replayAction"] })`. Both generation modes then use the same validated ITF and replay pipeline. Test mode accepts `maxSamples`; run-only fields such as `nTraces`, `maxSteps`, `init`, `step`, invariants, witnesses, and `compiledInput` are excluded by the public TypeScript contract.
+`quint test` does not provide Quint's `--mbt` instrumentation. The selected Quint test must therefore store its replay action in the state as `{ tag: string, value: record }`; point the driver at that field with `config: () => ({ nondetPath: ["replayAction"] })`. Both generation modes use the same validated ITF and replay pipeline. Test mode accepts `maxSamples`; run-only fields such as `nTraces`, `maxSteps`, `init`, `step`, invariants, witnesses, and `compiledInput` are excluded by the public TypeScript contract.
+
+Executable selection is exact: `quintBin` overrides `QUINT_BIN`, which overrides `quint` on `PATH`. Only an unconfigured, missing PATH command falls back to `npx @informalsystems/quint`; an explicit missing executable fails without fallback. Backend selection is similarly explicit: `backend` overrides `QUINT_BACKEND`, then defaults to `typescript`, and an invalid environment value fails before temporary files or subprocesses are created.
 
 `run` additionally accepts:
 
@@ -295,9 +299,9 @@ The library exports typed error classes for programmatic error handling:
 |---|---|
 | `TraceReplayError` | Unknown action, handler failure, decode failure |
 | `StateMismatchError` | `compareState` returns `false` |
-| `QuintError` | `quint run` or `quint test` exits non-zero (includes stderr output) |
+| `QuintError` | `quint run` exits non-zero (includes stderr output) |
 | `QuintNotFoundError` | `quint` CLI not found |
-| `NoTracesError` | trace generation produced no traces |
+| `NoTracesError` | `quint run` produced no traces |
 
 **Simple API** — use `instanceof`:
 
@@ -338,7 +342,7 @@ The default `nTraces` is 10, which would generate 10 identical traces for a dete
 
 The default backend is `"typescript"` (zero extra deps, works out of the box). Override with `backend: "rust"` for the more mature Rust evaluator (requires separate download).
 
-**Known issue:** `--backend typescript` corrupts `mbt::actionTaken` for specs where the step action is a single body (not `any { ... }` with named disjuncts). All states will show `actionTaken: "init"` instead of the actual action name. This is a [Quint bug](https://github.com/informalsystems/quint) in the TypeScript simulator's `Context.shift()` — it doesn't reset metadata between steps. Wrap the step in `any { NamedAction, }` so action names are retained, or use `backend: "rust"`.
+**Known issue:** `--backend typescript` corrupts `mbt::actionTaken` for specs where the step action is a single body (not `any { ... }` with named disjuncts). All states will show `actionTaken: "init"` instead of the actual action name. This is a [Quint bug](https://github.com/informalsystems/quint) in the TypeScript simulator's `Context.shift()` — it doesn't reset metadata between steps. Specs using `any { ... }` are unaffected.
 
 ## License
 
