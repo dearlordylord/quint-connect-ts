@@ -78,7 +78,7 @@ Model-based testing framework connecting Quint formal specifications to TypeScri
 
 ## Effect compatibility
 
-Version 3 targets Effect `^4.1.4` from `master`. Effect 3 projects must use `@firfi/quint-connect@^2`. The former `effect4` prerelease channel is retired. See `quint-connect-ts-setup` for installation and Effect 4 examples.
+Version 4 targets Effect `^4.1.4` from `master`. Effect 3 projects must use `@firfi/quint-connect@^2`. The former `effect4` prerelease channel is retired. See `quint-connect-ts-setup` for installation and Effect 4 examples.
 
 ## Remaining Gaps
 

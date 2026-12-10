@@ -1,11 +1,11 @@
-# Migrate to version 3
+# Migrate to version 4
 
-Version 3 makes Effect 4 the main release line. Use Node.js 22.19.0 or newer.
+Version 4 requires Effect `^4.1.4` and Node.js 22.19.0 or newer. Version 3 is skipped so the package and Effect major versions match.
 
 1. Update the package and your Effect runtime:
 
    ```sh
-   pnpm add @firfi/quint-connect@^3 effect@^4.1.4
+   pnpm add @firfi/quint-connect@^4 effect@^4.1.4
    ```
 
 2. If you use `quintIt`, update its test dependencies:
@@ -22,8 +22,8 @@ Version 3 makes Effect 4 the main release line. Use Node.js 22.19.0 or newer.
 
 6. Run your model-based tests and check the installed dependency graph with `pnpm list effect --depth Infinity`.
 
-The Simple API keeps its existing call shape. The Effect runtime and peer ranges are `^4.1.4`. The lockfile records the version tested in this repository.
+The Simple API keeps its existing call shape. Both the runtime and peer dependency ranges are `^4.1.4`. The lockfile records the version used by repository tests.
 
-Effect 3 projects must keep `@firfi/quint-connect@^2`. Existing version 2 packages remain available.
+For Effect 3 projects, use `@firfi/quint-connect@^2`. Existing version 2 packages remain available.
 
 Development and stable releases use `master`. The separate `effect-4` branch and `effect4` prerelease channel receive no new releases.

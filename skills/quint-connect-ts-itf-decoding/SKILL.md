@@ -12,7 +12,7 @@ description: >
   complex state.
 type: core
 library: quint-connect-ts
-library_version: "3.0.0 (Effect 4)"
+library_version: "4.0.0 (Effect 4)"
 sources:
   - "dearlordylord/quint-connect-ts:README.md"
   - "dearlordylord/quint-connect-ts:src/itf/schema.ts"
@@ -42,7 +42,7 @@ All Quint `int` values become `bigint`, never `number`. Use `0n` literals.
 
 ## Effect compatibility
 
-Version 3 uses Effect `^4.1.4`. Effect 3 projects must use `@firfi/quint-connect@^2`. The examples below use Effect 4. See `quint-connect-ts-setup` for installation.
+Version 4 uses Effect `^4.1.4`. Effect 3 projects must use `@firfi/quint-connect@^2`. The examples below use Effect 4. See `quint-connect-ts-setup` for installation.
 
 ## Setup -- Effect Schema
 

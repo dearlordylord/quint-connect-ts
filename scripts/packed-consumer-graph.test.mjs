@@ -5,7 +5,7 @@ import { validatePackedConsumerGraph } from "./packed-consumer-graph.mjs"
 
 const packedManifest = {
   name: "@firfi/quint-connect",
-  version: "3.0.0",
+  version: "4.0.0",
   dependencies: {
     "@firfi/itf-trace-parser": "0.2.0-effect4.1",
     effect: "^4.1.4"
@@ -27,7 +27,7 @@ const validTree = {
   dependencies: {
     "@firfi/quint-connect": {
       dependencies: { "@firfi/itf-trace-parser": parser, effect },
-      version: "3.0.0"
+      version: "4.0.0"
     },
     unrelated: {
       dependencies: { effect },

@@ -1,12 +1,12 @@
 # @firfi/quint-connect
 
-## 3.0.0
+## 4.0.0
 
 ### Major Changes
 
-- Make Effect 4 the main release line. Runtime and peer dependencies accept `effect@^4.1.4`; Effect 3 consumers must stay on version 2.x.
-- Require Node.js 22.19.0 or newer. Update Effect schema codecs and service definitions for Effect 4, with `@effect/vitest@^4.1.4` and Vitest 5.1.0.
-- Retire the separate `effect-4` development branch and exit the `effect4` prerelease channel. Preserve the latest mainline trace-generation, replay, process-lifecycle, and package-validation improvements.
+- Use Effect 4 for stable releases. Runtime and peer dependencies accept `effect@^4.1.4`. Effect 3 projects must use version 2.x. Version 3 is skipped so the package major matches the Effect major.
+- Require Node.js 22.19.0 or newer. Use Effect 4 schema codecs and services, with `@effect/vitest@^4.1.4` and Vitest 5.1.0.
+- Develop and publish from `master`. Retire the `effect-4` branch and `effect4` prerelease channel. Include the trace-generation, replay, process-lifecycle, and package-validation fixes from the version 2 line.
 
 ## 2.1.1
 

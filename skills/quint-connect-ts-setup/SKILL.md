@@ -11,7 +11,7 @@ description: >
   state checking.
 type: core
 library: quint-connect-ts
-library_version: "3.0.0 (Effect 4)"
+library_version: "4.0.0 (Effect 4)"
 sources:
   - "dearlordylord/quint-connect-ts:README.md"
   - "dearlordylord/quint-connect-ts:src/simple.ts"
@@ -33,7 +33,7 @@ sources:
 
 ## Effect compatibility
 
-Version 3 targets Effect `^4.1.4` and is released from `master`. Install `@firfi/quint-connect` for Effect 4 projects. Effect 3 projects must stay on `@firfi/quint-connect@^2`.
+Version 4 targets Effect `^4.1.4` and is released from `master`. Install `@firfi/quint-connect` for Effect 4 projects. Effect 3 projects must stay on `@firfi/quint-connect@^2`.
 
 The former `effect4` dist-tag is retired. The Simple API keeps the same call shape across versions.
 
