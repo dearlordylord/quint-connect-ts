@@ -3,12 +3,20 @@ import { Cause, Effect, Exit, Option, Result, Schema } from "effect"
 import { transformITFValue } from "@firfi/itf-trace-parser"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
-import type { RunOptions, TestGenerationOptions } from "./cli/quint.js"
+import { ensureCompiledEvaluatorInput } from "./cli/quint.js"
+import type {
+  CompiledCacheResult,
+  CompileEvaluatorInputOptions,
+  RunOptions,
+  TestGenerationOptions
+} from "./cli/quint.js"
 import type { ActionMap, AnyActionDef, Config, Driver } from "./driver/types.js"
 import { decodeStandardPicks } from "./itf/picks.js"
 import { quintRun } from "./runner/runner.js"
 
 export type {
+  CompiledCacheResult,
+  CompileEvaluatorInputOptions,
   QuintRunGeneration,
   QuintTestGeneration,
   RunGenerationOptions,
@@ -180,6 +188,16 @@ const wrapDriver = <S, Actions extends SimpleActionMap>(
   }
 }
 
+const runToPromise = async <A, E>(program: Effect.Effect<A, E>, label: string): Promise<A> => {
+  const exit = await Effect.runPromiseExit(program)
+  if (Exit.isSuccess(exit)) return exit.value
+  const failure = Cause.findErrorOption(exit.cause)
+  if (Option.isSome(failure)) throw failure.value
+  const defect = Cause.findDefect(exit.cause)
+  if (Result.isSuccess(defect)) throw defect.success
+  throw new Error(`Unknown error in quint-connect ${label}`)
+}
+
 export const run = <S, Actions extends SimpleActionMap>(
   opts: SimpleGenerationOptions<S, Actions>
 ): Promise<{ readonly tracesReplayed: number; readonly seed: string }> => {
@@ -197,14 +215,14 @@ export const run = <S, Actions extends SimpleActionMap>(
       : undefined
   })
 
-  return Effect.runPromiseExit(program).then((exit) => {
-    if (Exit.isSuccess(exit)) return exit.value
-    const failure = Cause.findErrorOption(exit.cause)
-    if (Option.isSome(failure)) throw failure.value
-    const defect = Cause.findDefect(exit.cause)
-    if (Result.isSuccess(defect)) throw defect.success
-    throw new Error("Unknown error in quint-connect run()")
-  })
+  return runToPromise(program, "run()")
 }
+
+/**
+ * Compile a spec into `cacheDir`, or find the result of an earlier compile there. Use it to
+ * warm the cache that `compiledCacheDir` reads, for example in a global test setup.
+ */
+export const compileEvaluatorInput = (opts: CompileEvaluatorInputOptions): Promise<CompiledCacheResult> =>
+  runToPromise(ensureCompiledEvaluatorInput(opts), "compileEvaluatorInput()")
 
 export { transformITFValue } from "@firfi/itf-trace-parser"

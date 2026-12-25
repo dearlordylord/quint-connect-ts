@@ -1,4 +1,5 @@
 export {
+  compileEvaluatorInput,
   defaultConfig,
   defineDriver,
   NoTracesError,
@@ -12,6 +13,8 @@ export {
 } from "./simple.js"
 
 export type {
+  CompiledCacheResult,
+  CompileEvaluatorInputOptions,
   Config,
   QuintRunGeneration,
   QuintTestGeneration,

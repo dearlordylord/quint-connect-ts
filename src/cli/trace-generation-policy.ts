@@ -33,10 +33,12 @@ interface TestTraceGenerationPolicy {
 
 type TraceGenerationPolicy = RunTraceGenerationPolicy | TestTraceGenerationPolicy
 
-type CompiledRunOptions = RunGenerationOptions & { readonly compiledInput: string }
-
 type CompiledEvaluatorPolicy = RunTraceGenerationPolicy & {
-  readonly options: CompiledRunOptions
+  readonly options: RunGenerationOptions & { readonly compiledInput: string }
+}
+
+type CompiledCachePolicy = RunTraceGenerationPolicy & {
+  readonly options: RunGenerationOptions & { readonly compiledCacheDir: string }
 }
 
 // TypeScript-only extension: Rust constructs the Quint command directly and has no
@@ -61,7 +63,51 @@ const resolveBackend = (
 
 export const validateTraceGenerationConfiguration = (
   opts: TraceGenerationOptions
-): Effect.Effect<void, QuintError> => Effect.as(resolveBackend(opts), undefined)
+): Effect.Effect<void, QuintError> =>
+  Effect.gen(function*() {
+    yield* resolveBackend(opts)
+    if (!isQuintTestGeneration(opts) && opts.compiledCacheDir !== undefined && opts.backend === "typescript") {
+      return yield* new QuintError({
+        message: "compiledCacheDir runs on the Rust evaluator and cannot be combined with backend: \"typescript\""
+      })
+    }
+  })
+
+const CompiledCacheDirEnvironment = Config.String("QUINT_COMPILED_CACHE_DIR").pipe(Config.withDefault(""))
+
+/**
+ * Validate the options and fill in `QUINT_COMPILED_CACHE_DIR`. The variable is only a
+ * default, so an explicit TypeScript backend switches it off instead of conflicting with it.
+ */
+export const resolveTraceGenerationOptions = (
+  opts: TraceGenerationOptions
+): Effect.Effect<TraceGenerationOptions, QuintError> =>
+  Effect.gen(function*() {
+    yield* validateTraceGenerationConfiguration(opts)
+    if (isQuintTestGeneration(opts) || opts.compiledCacheDir !== undefined || opts.backend === "typescript") {
+      return opts
+    }
+    const compiledCacheDir = yield* CompiledCacheDirEnvironment.pipe(
+      Effect.mapError((error) => new QuintError({ message: `Invalid QUINT_COMPILED_CACHE_DIR: ${error}` }))
+    )
+    return compiledCacheDir === "" ? opts : { ...opts, compiledCacheDir }
+  })
+
+/** The evaluator stores at most one trace per sample, so a smaller budget would drop traces silently. */
+export const validateSampleBudget = (opts: RunGenerationOptions): Effect.Effect<void, QuintError> => {
+  const nTraces = opts.nTraces ?? DEFAULT_N_TRACES
+  const maxSamples = opts.maxSamples ?? DEFAULT_MAX_SAMPLES
+  const suffix = (value: number | undefined) => value === undefined ? ", the default" : ""
+  return maxSamples < nTraces
+    ? Effect.fail(
+      new QuintError({
+        message: `maxSamples (${maxSamples}${suffix(opts.maxSamples)}) must be at least nTraces (${nTraces}${
+          suffix(opts.nTraces)
+        })`
+      })
+    )
+    : Effect.void
+}
 
 const buildRunArgsWithBackend = (
   opts: RunGenerationOptions,
@@ -195,3 +241,7 @@ export const resolveTraceGenerationPolicy = (
 export const isCompiledEvaluatorPolicy = (
   policy: TraceGenerationPolicy
 ): policy is CompiledEvaluatorPolicy => policy.mode === "run" && policy.options.compiledInput !== undefined
+
+export const isCompiledCachePolicy = (
+  policy: TraceGenerationPolicy
+): policy is CompiledCachePolicy => policy.mode === "run" && policy.options.compiledCacheDir !== undefined

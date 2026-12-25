@@ -8,6 +8,16 @@ import simpleImportSort from "eslint-plugin-simple-import-sort"
 import importX from "eslint-plugin-import-x"
 import sortDestructureKeys from "eslint-plugin-sort-destructure-keys"
 
+const dprintRule = ["error", {
+  config: {
+    indentWidth: 2,
+    lineWidth: 120,
+    semiColons: "asi",
+    quoteStyle: "alwaysDouble",
+    trailingCommas: "never"
+  }
+}]
+
 export default [
   {
     ignores: ["**/dist", "**/build", "**/*.md", "**/.reference"]
@@ -117,15 +127,40 @@ export default [
       "functional/no-loop-statements": "off",
 
       // Effect dprint formatting
-      "@effect/dprint": ["error", {
-        config: {
-          indentWidth: 2,
-          lineWidth: 120,
-          semiColons: "asi",
-          quoteStyle: "alwaysDouble",
-          trailingCommas: "never"
-        }
-      }]
+      "@effect/dprint": dprintRule
+    }
+  },
+
+  // Plain CommonJS that runs inside the Quint process. It has no types to lint with.
+  ...effectEslint.configs.dprint.map(config => ({
+    ...config,
+    files: ["src/**/*.cjs"]
+  })),
+
+  {
+    files: ["src/**/*.cjs"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: "commonjs",
+      globals: {
+        Buffer: "readonly",
+        exports: "writable",
+        module: "writable",
+        process: "readonly",
+        require: "readonly"
+      }
+    },
+    rules: {
+      "eqeqeq": "error",
+      "no-redeclare": "error",
+      "no-undef": "error",
+      "no-unreachable": "error",
+      "no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+      "no-var": "error",
+      "object-shorthand": ["error", "properties"],
+      "prefer-const": "error",
+      "strict": ["error", "global"],
+      "@effect/dprint": dprintRule
     }
   },
 

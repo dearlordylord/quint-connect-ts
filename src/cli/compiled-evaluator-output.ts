@@ -67,11 +67,15 @@ export const normalizeEvaluatorOutput = (
       })
     }
 
+    if (envelope["status"] === "violation") {
+      return yield* new QuintError({ message: "Quint simulation found an invariant violation" })
+    }
+
     const success = yield* Schema.decodeUnknownEffect(EvaluatorSuccessOutput)(parsedJson).pipe(
       Effect.mapError(invalidEvaluatorOutput)
     )
     return success.bestTraces.map(({ states }) => ({
-      vars: states.vars,
+      vars: Array.from(new Set(states.vars)),
       states: states.states,
       ...(!Object.hasOwn(states, "#meta") ? {} : { "#meta": states["#meta"] })
     }))

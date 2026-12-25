@@ -40,6 +40,15 @@ export interface RunOptions extends CommonGenerationOptions {
    * cached input before sending to the evaluator.
    */
   readonly compiledInput?: string | undefined
+  /**
+   * Directory that caches compiled Rust evaluator inputs. The first run compiles the spec with
+   * Quint and stores the result. Later runs skip Quint until the spec, a transitive import,
+   * `main`, `init`, `step`, `invariants`, `witnesses`, or the Quint version changes.
+   *
+   * Runs on the Rust evaluator release that Quint pins. `QUINT_COMPILED_CACHE_DIR` supplies a
+   * default. An existing `compiledInput` file takes precedence.
+   */
+  readonly compiledCacheDir?: string | undefined
 }
 
 export type RunGenerationOptions = RunOptions
@@ -55,6 +64,7 @@ export interface TestGenerationOptions extends CommonGenerationOptions {
   readonly invariants?: never
   readonly witnesses?: never
   readonly compiledInput?: never
+  readonly compiledCacheDir?: never
 }
 
 /** Mode-safe generation options accepted by public generation and replay entrypoints. */
@@ -69,4 +79,7 @@ export const isQuintTestGeneration = (opts: TraceGenerationOptions): opts is Tes
 export const DEFAULT_N_TRACES = 10
 export const DEFAULT_TEST_MAX_SAMPLES = 10
 export const DEFAULT_MAX_SAMPLES = 10000
+/** For `compiledInput`, which has no Quint CLI behind it. */
 export const DEFAULT_MAX_STEPS = 10
+/** The default of `quint run --max-steps`, which a run through `compiledCacheDir` has to match. */
+export const QUINT_CLI_MAX_STEPS = 20

@@ -1,13 +1,16 @@
 import { describe, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
+import * as fs from "node:fs"
+import * as os from "node:os"
 import * as path from "node:path"
-import { expect } from "vitest"
+import { afterEach, beforeEach, expect, vi } from "vitest"
 
 import { ITFBigInt } from "@firfi/itf-trace-parser/effect"
 import { ITFBigInt as ITFBigIntZod } from "@firfi/itf-trace-parser/zod"
 import { z } from "zod"
 
-import { QuintError } from "../src/cli/quint.js"
+import { generateTraces, QuintError } from "../src/cli/quint.js"
+import { locateRustEvaluator } from "../src/cli/rust-evaluator.js"
 import type { Config, Driver } from "../src/driver/types.js"
 import { defineDriver, stateCheck } from "../src/effect.js"
 import { quintRun, TraceReplayError } from "../src/runner/runner.js"
@@ -538,4 +541,167 @@ describe("Simple API: error unwrapping", () => {
       }
     }
   })
+})
+
+const hasRustEvaluator = Option.isSome(Effect.runSync(Effect.option(locateRustEvaluator())))
+
+// CI machines have no Rust evaluator, and these tests do not download one. They then show up
+// as skipped. Install it with `quint run --backend rust` to run them.
+describe.skipIf(!hasRustEvaluator)("Integration: compiledCacheDir (requires an installed Rust evaluator)", () => {
+  let dir: string
+  let cacheDir: string
+
+  const write = (name: string, content: string): string => {
+    const file = path.join(dir, name)
+    fs.writeFileSync(file, content)
+    return file
+  }
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "qc real cache "))
+    cacheDir = path.join(dir, "cache")
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("replays from a cache that the first run creates and the second one hits", { timeout: 30000 }, async () => {
+    const replay = async () => {
+      const amounts: Array<bigint> = []
+      const startedAt = performance.now()
+      const { tracesReplayed } = await run({
+        spec: path.join(specDir, "counter.qnt"),
+        compiledCacheDir: cacheDir,
+        nTraces: 4,
+        maxSamples: 8,
+        maxSteps: 6,
+        seed: "1",
+        driver: defineDriverSimple(
+          { init: {}, Increment: { amount: ITFBigIntZod } },
+          () => {
+            let count = 0n
+            return {
+              init: () => {},
+              Increment: ({ amount }) => {
+                amounts.push(amount)
+                count += amount
+              },
+              getState: () => ({ count })
+            }
+          }
+        ),
+        stateCheck: simpleStateCheck(
+          (raw) => z.object({ count: ITFBigIntZod }).parse(raw),
+          (spec, impl) => spec.count === impl.count
+        )
+      })
+      return { amounts, tracesReplayed, elapsed: performance.now() - startedAt }
+    }
+
+    const cold = await replay()
+    const [entry, ...others] = fs.readdirSync(cacheDir)
+    const written = fs.statSync(path.join(cacheDir, entry)).mtimeMs
+    const warm = await replay()
+    // The bound is about skipped work, so one scheduling hiccup on a busy host should not fail it.
+    const fastest = Math.min(warm.elapsed, (await replay()).elapsed)
+
+    expect(others).toEqual([])
+    expect(entry).toMatch(/^counter-[0-9a-f]{16}\.rust-evaluator-v[\d.]+\.json$/)
+    expect(cold.tracesReplayed).toBe(4)
+    expect(cold.amounts).toHaveLength(24)
+    expect(warm.tracesReplayed).toBe(4)
+    expect(warm.amounts).toEqual(cold.amounts)
+    expect(fs.readdirSync(cacheDir)).toEqual([entry])
+    expect(fs.statSync(path.join(cacheDir, entry)).mtimeMs).toBe(written)
+    expect(fastest).toBeLessThan(500)
+  })
+
+  it.effect(
+    "generates the traces of the Quint CLI with all defaults and a newer evaluator installed",
+    () =>
+      Effect.gen(function*() {
+        const home = path.join(dir, "home")
+        const evaluator = yield* locateRustEvaluator()
+        fs.mkdirSync(path.join(home, "rust-evaluator-v999.0.0"), { recursive: true })
+        fs.writeFileSync(path.join(home, "rust-evaluator-v999.0.0", path.basename(evaluator)), "")
+        const installed = path.resolve(evaluator, "../..")
+        for (const name of fs.readdirSync(installed).filter((entry) => entry.startsWith("rust-evaluator-"))) {
+          fs.symlinkSync(path.join(installed, name), path.join(home, name), "junction")
+        }
+        vi.stubEnv("QUINT_HOME", home)
+        const opts = { spec: path.join(specDir, "counter.qnt"), seed: "42" }
+        const direct = yield* generateTraces({ ...opts, backend: "rust" })
+        const missed = yield* generateTraces({ ...opts, compiledCacheDir: cacheDir })
+        const hit = yield* generateTraces({ ...opts, compiledCacheDir: cacheDir })
+
+        // Per-state #meta and the order of vars come from whichever program wrote the file.
+        const semantics = (traces: typeof direct) =>
+          traces.map(({ states, vars }) => ({
+            states: states.map(({ "#meta": _meta, ...values }) => values),
+            vars: [...vars].sort()
+          }))
+        expect(direct).toHaveLength(10)
+        expect(semantics(missed)).toEqual(semantics(direct))
+        expect(semantics(hit)).toEqual(semantics(direct))
+      }),
+    { timeout: 30000 }
+  )
+
+  it.effect("runs the edited spec after a change to a transitive import", () =>
+    Effect.gen(function*() {
+      const spec = write(
+        "main.qnt",
+        `module main {
+  import middle.* from "./middle"
+  var count: int
+  action init = count' = 0
+  action Bump = count' = count + amount
+  action step = any { Bump }
+}
+`
+      )
+      write("middle.qnt", "module middle {\n  import leaf.* from \"./leaf\"\n  pure val amount = base\n}\n")
+      const setBase = (base: string) => write("leaf.qnt", `module leaf { pure val base = ${base} }\n`)
+      const firstBump = Effect.gen(function*() {
+        const traces = yield* generateTraces({
+          spec,
+          compiledCacheDir: cacheDir,
+          nTraces: 1,
+          maxSamples: 1,
+          maxSteps: 1,
+          seed: "1"
+        })
+        return traces[0]?.states[1]?.["count"]
+      })
+
+      // Neither integer survives a round trip through a double.
+      setBase("9007199254740993")
+      expect(yield* firstBump).toEqual({ "#bigint": "9007199254740993" })
+      setBase("900719925474099312345678901234567891")
+      expect(yield* firstBump).toEqual({ "#bigint": "900719925474099312345678901234567891" })
+      expect(fs.readdirSync(cacheDir)).toHaveLength(2)
+    }), { timeout: 30000 })
+
+  it.effect("reports a violated invariant and a spec that does not compile", () =>
+    Effect.gen(function*() {
+      const opts = { compiledCacheDir: cacheDir, nTraces: 1, maxSamples: 5, maxSteps: 5, seed: "1" }
+      const violation = yield* Effect.flip(generateTraces({
+        ...opts,
+        spec: path.join(specDir, "counter.qnt"),
+        invariants: ["count < 2"]
+      }))
+      expect(violation).toMatchObject({
+        _tag: "QuintError",
+        message: expect.stringContaining("invariant violation")
+      })
+
+      const entries = fs.readdirSync(cacheDir)
+      const broken = yield* Effect.flip(generateTraces({
+        ...opts,
+        spec: write("broken.qnt", "module broken { action init = missing }\n")
+      }))
+      expect(broken).toMatchObject({ _tag: "QuintError", message: expect.stringContaining("missing") })
+      expect(fs.readdirSync(cacheDir)).toEqual(entries)
+    }), { timeout: 30000 })
 })

@@ -8,6 +8,9 @@ const requiredExports = {
   "./zod": { default: "./dist/zod.js", types: "./dist/zod.d.ts" }
 }
 
+// Loaded by path at run time, so neither tsc nor an export declaration would notice its absence.
+const requiredRuntimeFiles = ["dist/cli/capture-evaluator-input.cjs"]
+
 const packagePath = (target) => target.startsWith("./") ? target.slice(2) : target
 
 const ExportTargets = Schema.Struct({
@@ -70,6 +73,12 @@ export const validatePackageContract = (input, packedFiles) => {
       if (!packedFiles.has(packagePath(actualTarget))) {
         problems.push(`Export ${entrypoint} ${condition} target ${actualTarget} is missing from the package`)
       }
+    }
+  }
+
+  for (const file of requiredRuntimeFiles) {
+    if (!packedFiles.has(file)) {
+      problems.push(`Runtime file ${file} is missing from the package`)
     }
   }
 

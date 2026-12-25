@@ -42,7 +42,7 @@ class FakeProcess extends EventEmitter {
 }
 
 class FakeEvaluatorProcess extends EventEmitter {
-  readonly stdin = { write: vi.fn(), end: vi.fn() }
+  readonly stdin = { write: vi.fn(), end: vi.fn(), on: vi.fn() }
   readonly stdout = new EventEmitter()
   readonly stderr = new EventEmitter()
 
@@ -74,6 +74,18 @@ describe("trace file helpers", () => {
       const traces = await Effect.runPromise(readTraceFiles(dir))
       expect(traces).toHaveLength(1)
       expect(traces[0]?.states[0]).toEqual({ counter: { "#bigint": "2" } })
+    })
+  })
+
+  it("lists every variable once when Quint wrote the MBT variables twice", async () => {
+    await withTempDir(async (dir) => {
+      await writeFile(
+        join(dir, "trace_0.itf.json"),
+        JSON.stringify({ vars: ["counter", "mbt::actionTaken", "mbt::actionTaken"], states: [] })
+      )
+
+      const [trace] = await Effect.runPromise(readTraceFiles(dir))
+      expect(trace.vars).toEqual(["counter", "mbt::actionTaken"])
     })
   })
 
@@ -378,7 +390,8 @@ describe("compiled evaluator trace adapter", () => {
     const adapter = makeCompiledEvaluatorTraceAdapter({
       compiledInputExists: () => true,
       cpuCount: () => 1,
-      getEvaluatorPath: () => "/fake/evaluator",
+      getEvaluatorPath: () => Effect.succeed("/fake/evaluator"),
+      loadCachedInput: () => Effect.die("unexpected cache lookup"),
       randomSeedHex: () => "a",
       readCompiledInput,
       runEvaluator
@@ -440,6 +453,17 @@ describe("compiled evaluator trace adapter", () => {
     expect(hex.seedHex).toBe("0x42")
   })
 
+  it("keeps a single seed field when the requested seed is already in the input", () => {
+    const result = patchCompiledEvaluatorInput(
+      compiledInput("{\"seed\":1}"),
+      { spec: "counter.qnt", seed: "1" },
+      4,
+      "a"
+    )
+
+    expect(result.input).toBe("{\"seed\":1}")
+  })
+
   it("injects a seed when compiled input has no seed field", () => {
     const result = patchCompiledEvaluatorInput(
       compiledInput("{\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1}"),
@@ -468,6 +492,19 @@ describe("compiled evaluator trace adapter", () => {
 
     expect(missingRuntime.input).toBe("{\"seed\":10}")
     expect(opaqueInput.input).toBe("compiled evaluator expression")
+  })
+
+  it("lists every variable once even when the evaluator repeats the MBT variables", async () => {
+    const [trace] = await Effect.runPromise(normalizeEvaluatorOutput(
+      `{"status":"ok","bestTraces":[{"states":{"vars":["counter","mbt::actionTaken","mbt::nondetPicks","mbt::actionTaken","mbt::nondetPicks"],"states":[]}}]}`
+    ))
+
+    expect(trace["vars"]).toEqual(["counter", "mbt::actionTaken", "mbt::nondetPicks"])
+  })
+
+  it("reports an invariant violation as such", async () => {
+    await expect(Effect.runPromise(normalizeEvaluatorOutput(`{"status":"violation","bestTraces":[]}`))).rejects
+      .toThrow("invariant violation")
   })
 
   it("normalizes evaluator stdout to Quint out-itf trace shape", async () => {
@@ -567,7 +604,8 @@ progress
       const adapter = makeCompiledEvaluatorTraceAdapter({
         compiledInputExists: () => true,
         cpuCount: () => 8,
-        getEvaluatorPath: () => "/fake/quint_evaluator",
+        getEvaluatorPath: () => Effect.succeed("/fake/quint_evaluator"),
+        loadCachedInput: () => Effect.die("unexpected cache lookup"),
         randomSeedHex: () => "000000000000000a",
         readCompiledInput: () =>
           Effect.succeed("{\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1,\"seed\":null}"),

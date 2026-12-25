@@ -11,8 +11,10 @@ import { platformProcess } from "./platform-process.js"
 import { quintCliTraceAdapter } from "./quint-cli-adapter.js"
 import type { TraceGenerationOptions } from "./run-options.js"
 import type { TraceGenerationAdapter } from "./trace-adapter.js"
-import { validateTraceGenerationConfiguration } from "./trace-generation-policy.js"
+import { resolveTraceGenerationOptions } from "./trace-generation-policy.js"
 
+export { ensureCompiledEvaluatorInput } from "./compiled-evaluator-cache.js"
+export type { CompiledCacheResult, CompileEvaluatorInputOptions } from "./compiled-evaluator-cache.js"
 export { QuintError, QuintNotFoundError } from "./errors.js"
 export type {
   QuintRunGeneration,
@@ -85,9 +87,9 @@ export const generateTraces = (
   opts: TraceGenerationOptions
 ): Effect.Effect<ReadonlyArray<ItfTrace>, QuintError | QuintNotFoundError> =>
   Effect.gen(function*() {
-    yield* validateTraceGenerationConfiguration(opts)
+    const resolved = yield* resolveTraceGenerationOptions(opts)
     yield* warnZombieEvaluators()
-    return yield* opts.traceDir !== undefined
-      ? generateTracesWithTraceDir(opts, opts.traceDir)
-      : generateTracesWithTempDir(opts)
+    return yield* resolved.traceDir !== undefined
+      ? generateTracesWithTraceDir(resolved, resolved.traceDir)
+      : generateTracesWithTempDir(resolved)
   })

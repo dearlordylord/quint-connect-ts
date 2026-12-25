@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
+import { existsSync, readdirSync } from "node:fs"
 import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
 
 const effect = await import("effect")
 const environment = effect.Schema.decodeUnknownSync(effect.Schema.Struct({
@@ -41,24 +44,27 @@ assert.equal(installedManifest.dependencies["@firfi/itf-trace-parser"], environm
 
 const expectedAmount = 900719925474099312345678901234567890n
 const amounts = []
-let count = 0n
-const result = await effect.Effect.runPromise(effectApi.quintRun({
+const replay = (options) => effect.Effect.runPromise(effectApi.quintRun({
   spec: environment.PACKED_CONSUMER_SPEC,
   nTraces: 1,
   maxSamples: 2,
   maxSteps: 3,
   seed: "1",
   quintBin: environment.PACKED_CONSUMER_QUINT_BIN,
+  ...options,
   driverFactory: effectApi.defineDriver(
     { init: {}, AddHuge: { amount: effectApi.ITFBigInt } },
-    () => ({
-      init: () => effect.Effect.void,
-      AddHuge: ({ amount }) => effect.Effect.sync(() => {
-        amounts.push(amount)
-        count += amount
-      }),
-      getState: () => effect.Effect.succeed({ count })
-    })
+    () => {
+      let count = 0n
+      return {
+        init: () => effect.Effect.void,
+        AddHuge: ({ amount }) => effect.Effect.sync(() => {
+          amounts.push(amount)
+          count += amount
+        }),
+        getState: () => effect.Effect.succeed({ count })
+      }
+    }
   ),
   stateCheck: effectApi.stateCheck(
     (raw) => effect.Schema.decodeUnknownEffect(
@@ -68,8 +74,30 @@ const result = await effect.Effect.runPromise(effectApi.quintRun({
   )
 }))
 
+const result = await replay({})
 assert.equal(result.seed, "1")
 assert.ok(result.tracesReplayed > 0)
 
 assert.ok(amounts.length > 0)
 assert.ok(amounts.every((amount) => amount === expectedAmount))
+
+// The capture preload is resolved relative to the installed package, so compile through it.
+const quintHome = process.env.QUINT_HOME ?? join(homedir(), ".quint")
+const hasRustEvaluator = existsSync(quintHome)
+  && readdirSync(quintHome).some((name) => name.startsWith("rust-evaluator-"))
+if (hasRustEvaluator) {
+  const compiledCacheDir = join(process.cwd(), "compiled cache")
+  amounts.length = 0
+  assert.ok((await replay({ compiledCacheDir })).tracesReplayed > 0)
+  assert.ok(amounts.length > 0)
+  assert.ok(amounts.every((amount) => amount === expectedAmount))
+  const cached = await main.compileEvaluatorInput({
+    spec: environment.PACKED_CONSUMER_SPEC,
+    cacheDir: compiledCacheDir,
+    quintBin: environment.PACKED_CONSUMER_QUINT_BIN
+  })
+  assert.equal(cached.cacheHit, true)
+  console.log("Compiled cache check passed")
+} else {
+  console.log(`Compiled cache check SKIPPED: no Rust evaluator in ${quintHome}`)
+}

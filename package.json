@@ -49,17 +49,17 @@
   "homepage": "https://github.com/dearlordylord/quint-connect-ts#readme",
   "scripts": {
     "prepare": "husky",
-    "build": "rm -rf dist tsconfig.build.tsbuildinfo && tsc -p tsconfig.build.json",
+    "build": "node -e \"for (const path of ['dist', 'tsconfig.build.tsbuildinfo']) fs.rmSync(path, { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node -e \"fs.copyFileSync('src/cli/capture-evaluator-input.cjs', 'dist/cli/capture-evaluator-input.cjs')\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:packed-consumer": "pnpm check:test-tooling && pnpm build && pnpm test:packed-consumer:built",
     "test:packed-consumer:built": "node scripts/packed-consumer-smoke.mjs",
     "test:watch": "vitest",
-    "test:windows": "vitest run test/windows-lifecycle.test.ts",
-    "lint": "eslint src test examples --ext .ts && jscpd src",
-    "lint:fix": "eslint src test examples --ext .ts --fix",
-    "check-format": "eslint src test examples --ext .ts --rule '@effect/dprint: error'",
+    "test:windows": "vitest run test/windows-lifecycle.test.ts test/compiled-evaluator-cache.test.ts",
+    "lint": "eslint src test examples && jscpd src",
+    "lint:fix": "eslint src test examples --fix",
+    "check-format": "eslint src test examples",
     "check:package-contract": "node --test scripts/package-contract.test.mjs",
     "check:packed-consumer-graph": "node --test scripts/packed-consumer-graph.test.mjs",
     "check:test-tooling": "node scripts/check-test-tooling.mjs",
@@ -107,7 +107,7 @@
     "effect": "^4.1.4"
   },
   "lint-staged": {
-    "*.ts": "eslint --fix"
+    "*.{ts,cjs}": "eslint --fix"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -121,7 +121,7 @@
     "@effect/language-service": "^0.73.1",
     "@effect/vitest": "^4.1.4",
     "@eslint/compat": "^2.0.2",
-    "@informalsystems/quint": "0.32.0",
+    "@informalsystems/quint": "0.35.1",
     "@tanstack/intent": "^0.0.14",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^25.1.0",

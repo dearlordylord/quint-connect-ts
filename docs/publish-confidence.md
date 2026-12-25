@@ -8,13 +8,14 @@ Release checks cover the source code and the package installed by consumers.
 
 `pnpm test:packed-consumer` installs and tests a package tarball in a temporary consumer project. It:
 
-- verifies the repository-pinned Quint 0.32.0 CLI and builds the package;
+- verifies the repository-pinned Quint 0.35.1 CLI and builds the package;
 - creates the current-version tarball with `pnpm pack`;
 - validates exports and the CLI bin against the files actually present in that tarball;
 - installs the tarball with pnpm's prefer-offline mode in a fresh temporary project;
 - imports the default, Effect, Vitest, and Vitest Simple entrypoints without Zod installed;
 - verifies the installed manifest has the expected package version and exact parser dependency;
 - runs a huge integer through one real trace and state check via the explicit local `quintBin` and an Effect release satisfying `^4.1.4`;
+- when a Rust evaluator is installed, replays the same integer through `compiledCacheDir` and checks the cache hit, and otherwise prints that this check was skipped;
 - checks that the installed `@firfi/quint-connect`, its parser dependency, and the consumer resolve to one compatible Effect runtime without a peer override;
 - executes the packed `intent` bin and verifies its expected missing-optional-tool diagnostic;
 - installs Zod only after the Effect-only check, then runs the default/simple API through a real Zod-decoded trace;

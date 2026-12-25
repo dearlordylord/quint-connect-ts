@@ -172,7 +172,7 @@ const validateBaseConsumer = (smokeRoot, tarball, packageManifest, runtimeComman
 
     const quintBin = join(repoRoot, "node_modules", ".bin", "quint")
     yield* fileOperation("Pinned Quint CLI is unavailable", () => access(quintBin))
-    yield* run(runtimeCommand, [join(smokeRoot, "packed-consumer.mjs")], {
+    const output = yield* run(runtimeCommand, [join(smokeRoot, "packed-consumer.mjs")], {
       cwd: smokeRoot,
       env: {
         PACKED_CONSUMER_QUINT_BIN: quintBin,
@@ -181,6 +181,7 @@ const validateBaseConsumer = (smokeRoot, tarball, packageManifest, runtimeComman
         PACKED_CONSUMER_PARSER_VERSION: packageManifest.dependencies["@firfi/itf-trace-parser"]
       }
     })
+    console.log(output.trim())
 
     const binResult = yield* spawnProcess(join(smokeRoot, "node_modules", ".bin", "intent"), [], {
       cwd: smokeRoot
@@ -233,7 +234,7 @@ const validateZodConsumer = (smokeRoot, tarball, packageManifest, runtimeCommand
 const temporaryDirectory = Effect.acquireRelease(
   fileOperation(
     "Failed to create packed-consumer directory",
-    () => mkdtemp(join(tmpdir(), "quint-connect-packed-consumer-"))
+    () => mkdtemp(join(tmpdir(), "quint connect packed consumer "))
   ),
   (path) => fileOperation(
     "Failed to remove packed-consumer directory",

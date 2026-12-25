@@ -6,6 +6,7 @@ import { parsePackageContractManifest, validatePackageContract } from "./package
 
 const packedFiles = new Set([
   "bin/intent.js",
+  "dist/cli/capture-evaluator-input.cjs",
   "dist/effect.d.ts",
   "dist/effect.js",
   "dist/index.d.ts",
@@ -32,6 +33,15 @@ test("rejects an export whose runtime file is absent", () => {
 
   assert.deepEqual(validatePackageContract(currentManifest, files), [
     "Export ./effect default target ./dist/effect.js is missing from the package"
+  ])
+})
+
+test("rejects a package without the evaluator capture preload", () => {
+  const files = new Set(packedFiles)
+  files.delete("dist/cli/capture-evaluator-input.cjs")
+
+  assert.deepEqual(validatePackageContract(currentManifest, files), [
+    "Runtime file dist/cli/capture-evaluator-input.cjs is missing from the package"
   ])
 })
 
