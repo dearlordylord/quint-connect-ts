@@ -380,7 +380,7 @@ The cache always runs on the Rust evaluator, whatever `QUINT_BACKEND` says:
 - If the evaluator is missing, the spec is compiled again, and Quint downloads the evaluator.
 - If a wrapper gives Quint a different `QUINT_HOME`, set the same value for the tests. Otherwise every run compiles.
 
-With `compiledCacheDir`, the defaults are those of an uncached run: `nTraces` is `10`, `maxSamples` is `10000`, and `maxSteps` is `20`. One seed gives the same traces with and without the cache. Every run simulates all `maxSamples`, so set a lower value for a fast test. The evaluator returns at most one trace per sample. With `compiledCacheDir` or `compiledInput`, `maxSamples` below `nTraces` therefore fails with `QuintError`. This includes the default of `10000`.
+With `compiledCacheDir`, the defaults are those of an uncached run: `nTraces` is `10`, `maxSamples` is `10000`, and `maxSteps` is `20`. One seed gives the same traces as an uncached run with `backend: "rust"`. Every run simulates all `maxSamples`, so set a lower value for a fast test. The evaluator returns at most one trace per sample. With `compiledCacheDir` or `compiledInput`, `maxSamples` below `nTraces` therefore fails with `QuintError`. This includes the default of `10000`.
 
 A cache hit does not start Quint when `quint` is installed by npm or pnpm. For other wrappers, such as mise shims or the `npx` fallback, each run asks `quint --version` first.
 
