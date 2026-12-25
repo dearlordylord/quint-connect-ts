@@ -42,7 +42,7 @@ class FakeProcess extends EventEmitter {
 }
 
 class FakeEvaluatorProcess extends EventEmitter {
-  readonly stdin = { write: vi.fn(), end: vi.fn() }
+  readonly stdin = { write: vi.fn(), end: vi.fn(), on: vi.fn() }
   readonly stdout = new EventEmitter()
   readonly stderr = new EventEmitter()
 

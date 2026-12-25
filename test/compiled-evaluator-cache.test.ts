@@ -5,7 +5,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { makeCompiledEvaluatorTraceAdapter } from "../src/cli/compiled-evaluator-adapter.js"
+import { makeCompiledEvaluatorTraceAdapter, makeRunEvaluatorProcess } from "../src/cli/compiled-evaluator-adapter.js"
 import { ensureCompiledEvaluatorInput } from "../src/cli/compiled-evaluator-cache.js"
 import type { CompileEvaluatorInputOptions } from "../src/cli/compiled-evaluator-cache.js"
 import { decodeCompiledEvaluatorInput } from "../src/cli/compiled-evaluator-input.js"
@@ -474,6 +474,22 @@ describe("compiledCacheDir option", () => {
 
     await expect(generate({ spec, compiledCacheDir: "cache", ...budget })).rejects.toThrow(message)
     expect(loaded).toEqual([])
+  })
+
+  it("reports the stderr of an evaluator that exits before it reads its input", async () => {
+    // Node.js looks for a script called simulate-from-stdin, fails, and leaves the pipe unread.
+    const adapter = makeCompiledEvaluatorTraceAdapter({
+      compiledInputExists: () => true,
+      cpuCount: () => 2,
+      getEvaluatorPath: () => process.execPath,
+      loadCachedInput: () => Effect.die("not used"),
+      randomSeedHex: () => "a",
+      readCompiledInput: () => Effect.succeed(`{"filler":"${"x".repeat(5 * 1024 * 1024)}"}`),
+      runEvaluator: makeRunEvaluatorProcess()
+    })
+
+    await expect(Effect.runPromise(adapter.generate({ spec, compiledInput: "compiled.json" }, root))).rejects
+      .toMatchObject({ _tag: "QuintError", exitCode: 1, stderr: expect.stringContaining("Cannot find module") })
   })
 
   it("accepts a sample budget equal to the trace count", async () => {

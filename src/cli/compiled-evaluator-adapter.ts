@@ -41,6 +41,7 @@ interface EvaluatorProcess {
   readonly stdin: {
     readonly write: (input: string) => unknown
     readonly end: () => unknown
+    readonly on: (event: "error", listener: (error: Error) => void) => unknown
   }
   readonly stdout: {
     readonly on: (event: "data", listener: (chunk: Buffer) => void) => unknown
@@ -105,6 +106,9 @@ export const makeRunEvaluatorProcess = (
     captureResult: (proc) => {
       let stdout = ""
       let stderr = ""
+      // An evaluator that exits early breaks this pipe, and an unhandled stream error would
+      // crash the host. The exit code and stderr then say what went wrong.
+      proc.stdin.on("error", () => {})
       proc.stdin.write(inputStr)
       proc.stdin.end()
       proc.stdout.on("data", (chunk: Buffer) => {
