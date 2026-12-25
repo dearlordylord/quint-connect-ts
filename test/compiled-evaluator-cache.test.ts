@@ -1,0 +1,478 @@
+import { ConfigProvider, Effect, Fiber } from "effect"
+import { execFileSync, spawn } from "node:child_process"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { makeCompiledEvaluatorTraceAdapter } from "../src/cli/compiled-evaluator-adapter.js"
+import { ensureCompiledEvaluatorInput } from "../src/cli/compiled-evaluator-cache.js"
+import type { CompileEvaluatorInputOptions } from "../src/cli/compiled-evaluator-cache.js"
+import { decodeCompiledEvaluatorInput } from "../src/cli/compiled-evaluator-input.js"
+import { appendNodeRequire } from "../src/cli/node-options.js"
+import { platformProcess } from "../src/cli/platform-process.js"
+import { collectQntImportClosure } from "../src/cli/qnt-closure.js"
+import type { TraceGenerationOptions } from "../src/cli/run-options.js"
+import { resolveTraceGenerationOptions } from "../src/cli/trace-generation-policy.js"
+import { compileEvaluatorInput } from "../src/index.js"
+
+const fixtures = path.resolve(import.meta.dirname, "fixtures")
+const isWindows = process.platform === "win32"
+
+// Each compile starts several Node processes, which is slow on Windows CI.
+vi.setConfig({ testTimeout: 60_000 })
+
+let root: string
+let log: string
+
+const write = (name: string, content: string): string => {
+  const file = path.join(root, name)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, content)
+  return file
+}
+
+/** An executable wrapper around the fake CLI, in the form that the platform can start. */
+const writeFakeQuint = (): string => {
+  const script = path.join(fixtures, "fake-quint.mjs")
+  if (isWindows) {
+    return write("bin/quint.cmd", `@"${process.execPath}" "${script}" %*\r\n`)
+  }
+  const file = write("bin/quint", `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`)
+  fs.chmodSync(file, 0o755)
+  return file
+}
+
+const installEvaluator = (version: string) =>
+  write(`home/rust-evaluator-${version}/${platformProcess.executableName("quint_evaluator")}`, "")
+
+const quintStarts = (): number =>
+  fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0
+
+const cacheFiles = (): ReadonlyArray<string> => {
+  const dir = path.join(root, "cache dir")
+  return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []
+}
+
+const compile = (overrides: Partial<CompileEvaluatorInputOptions> = {}) =>
+  Effect.runPromise(ensureCompiledEvaluatorInput({
+    spec: path.join(root, "main.qnt"),
+    cacheDir: path.join(root, "cache dir"),
+    quintBin: path.join(root, "bin", isWindows ? "quint.cmd" : "quint"),
+    ...overrides
+  }))
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "qc compiled cache "))
+  log = path.join(root, "quint.log")
+  writeFakeQuint()
+  installEvaluator("v1.0.0")
+  write("main.qnt", "module main {\n  import mid.* from \"./lib/mid\"\n}\n")
+  write("lib/mid.qnt", "module mid {\n  import leaf(N = 1).* from \"../leaf\"\n}\n")
+  write("leaf.qnt", "module leaf { const N: int }\n")
+  vi.stubEnv("QUINT_HOME", path.join(root, "home"))
+  vi.stubEnv("QUINT_EVALUATOR_VERSION", undefined)
+  vi.stubEnv("FAKE_QUINT_LOG", log)
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+describe("Quint import closure", () => {
+  const closureOf = async (entry: string) =>
+    (await Effect.runPromise(collectQntImportClosure(path.join(root, entry)))).map((file) => file.path)
+
+  it("follows imports, instances, and exports through nested directories", async () => {
+    write("main.qnt", "module main {\n  import mid.* from \"./lib/mid\"\n  export other from\n    \"./other\"\n}\n")
+    write("other.qnt", "module other {}")
+
+    expect(await closureOf("main.qnt")).toEqual(["leaf.qnt", "lib/mid.qnt", "main.qnt", "other.qnt"])
+  })
+
+  it("accepts an import source that already has the .qnt suffix", async () => {
+    write("main.qnt", "module main { import leaf.* from \"./leaf.qnt\" }")
+
+    expect(await closureOf("main.qnt")).toEqual(["leaf.qnt", "main.qnt"])
+  })
+
+  it("ignores commented imports without losing the ones around them", async () => {
+    for (const name of ["line", "doc", "block", "real", "afterString"]) {
+      write(`${name}.qnt`, `module ${name} {}`)
+    }
+    write(
+      "main.qnt",
+      [
+        "module main {",
+        "  // import line.* from \"./line\" /* not a block comment",
+        "  /// a stray quote \" and import doc.* from \"./doc\"",
+        "  /* import block.* from \"./block\"",
+        "     // still the same comment */",
+        "  import real.* from /* why */ \"./real\"",
+        "  val url = \"https://example.com /* \"",
+        "  import afterString.* from \"./afterString\"",
+        "}"
+      ].join("\r\n")
+    )
+
+    expect(await closureOf("main.qnt")).toEqual(["afterString.qnt", "main.qnt", "real.qnt"])
+  })
+
+  it("terminates on import cycles", async () => {
+    write("leaf.qnt", "module leaf { import main.* from \"./main\" }")
+
+    expect(await closureOf("main.qnt")).toEqual(["leaf.qnt", "lib/mid.qnt", "main.qnt"])
+  })
+
+  it("reports a missing entry spec", async () => {
+    await expect(closureOf("absent.qnt")).rejects.toThrow("Quint spec not found")
+  })
+})
+
+describe("compiled input cache", () => {
+  it("compiles once, then serves the entry without starting Quint", async () => {
+    const first = await compile()
+    const second = await compile()
+
+    expect(first.cacheHit).toBe(false)
+    expect(second).toEqual({ ...first, cacheHit: true })
+    expect(path.basename(first.compiledInputPath)).toBe(`main-${first.hash}.evaluator.json`)
+    expect(first.hash).toMatch(/^[0-9a-f]{16}$/)
+    expect(quintStarts()).toBe(1)
+    expect(cacheFiles()).toEqual([path.basename(first.compiledInputPath)])
+  })
+
+  it("stores a multi-write payload above 5 MB byte for byte", async () => {
+    const { compiledInputPath } = await compile()
+
+    const filler = "é".repeat(3 * 1024 * 1024)
+    const expected =
+      `{"nruns":1,"nsteps":1,"ntraces":1,"nthreads":1,"filler":"${filler}","huge":9007199254740993,"seed":1}`
+    expect(fs.readFileSync(compiledInputPath, "utf8") === expected).toBe(true)
+  })
+
+  it("misses after an edit to a transitive import and hits again after the revert", async () => {
+    const original = await compile()
+    const leaf = path.join(root, "leaf.qnt")
+    const source = fs.readFileSync(leaf, "utf8")
+
+    fs.appendFileSync(leaf, "// edit\n")
+    const edited = await compile()
+    fs.writeFileSync(leaf, source)
+    const reverted = await compile()
+
+    expect(edited.cacheHit).toBe(false)
+    expect(edited.hash).not.toBe(original.hash)
+    expect(reverted).toEqual({ ...original, cacheHit: true })
+  })
+
+  it("gives every compile-bound option its own entry", async () => {
+    const variants: ReadonlyArray<Partial<CompileEvaluatorInputOptions>> = [
+      {},
+      { main: "a" },
+      { init: "a" },
+      { step: "a" },
+      { invariants: ["a"] },
+      { invariants: ["a", "b"] },
+      { invariants: ["a b"] },
+      { witnesses: ["a"] }
+    ]
+    const hashes = new Set<string>()
+    for (const variant of variants) {
+      const result = await compile(variant)
+      expect(result.cacheHit).toBe(false)
+      hashes.add(result.hash)
+    }
+
+    expect(hashes.size).toBe(variants.length)
+    expect((await compile({ invariants: ["b", "a"] })).cacheHit).toBe(true)
+  })
+
+  it("distinguishes two entry specs that share one closure", async () => {
+    write("a.qnt", "module a { import b.* from \"./b\" }")
+    write("b.qnt", "module b { import a.* from \"./a\" }")
+
+    const a = await compile({ spec: path.join(root, "a.qnt") })
+    const b = await compile({ spec: path.join(root, "b.qnt") })
+
+    expect(a.hash).not.toBe(b.hash)
+  })
+
+  it("misses after a Quint or evaluator upgrade", async () => {
+    const original = await compile()
+    vi.stubEnv("FAKE_QUINT_VERSION", "10.0.0")
+    const quintUpgrade = await compile()
+    installEvaluator("v1.9.0")
+    const evaluatorUpgrade = await compile()
+    installEvaluator("v1.10.0")
+    const secondUpgrade = await compile()
+
+    const results = [original, quintUpgrade, evaluatorUpgrade, secondUpgrade]
+    expect(results.map(({ cacheHit }) => cacheHit)).toEqual([false, false, false, false])
+    expect(new Set(results.map(({ hash }) => hash)).size).toBe(4)
+  })
+
+  it.skipIf(isWindows)("reads the Quint version from an installed package without starting it", async () => {
+    write("pkg/package.json", JSON.stringify({ name: "@informalsystems/quint", version: "1.2.3" }))
+    write("pkg/dist/src/cli.js", "#!/bin/sh\nexit 99\n")
+    fs.chmodSync(path.join(root, "pkg/dist/src/cli.js"), 0o755)
+    write(
+      "bin/shim",
+      `#!/bin/sh\necho "$1" >> "${root}/shim.log"\nexec "${root}/bin/quint" "$@"\n# "$basedir/../pkg/dist/src/cli.js"\n`
+    )
+    fs.chmodSync(path.join(root, "bin/shim"), 0o755)
+    const quintBin = path.join(root, "bin/shim")
+
+    const first = await compile({ quintBin })
+    const second = await compile({ quintBin })
+    write("pkg/package.json", JSON.stringify({ name: "@informalsystems/quint", version: "1.2.4" }))
+    const upgraded = await compile({ quintBin })
+
+    expect([first, second, upgraded].map(({ cacheHit }) => cacheHit)).toEqual([false, true, false])
+    expect(fs.readFileSync(path.join(root, "shim.log"), "utf8")).toBe("run\nrun\n")
+  })
+
+  it("replaces a damaged entry", async () => {
+    const { compiledInputPath } = await compile()
+    for (const damaged of ["", "{\"nruns\":1", "{}", "not json"]) {
+      fs.writeFileSync(compiledInputPath, damaged)
+      expect((await compile()).cacheHit).toBe(false)
+      expect((await compile()).cacheHit).toBe(true)
+    }
+  })
+
+  it("lets concurrent misses on one key all succeed with a single entry", async () => {
+    const results = await Promise.all(Array.from({ length: 4 }, () => compile()))
+
+    expect(new Set(results.map(({ hash }) => hash)).size).toBe(1)
+    expect(cacheFiles()).toHaveLength(1)
+    expect((await compile()).cacheHit).toBe(true)
+  })
+
+  it.each([
+    ["fail", "typechecking failed"],
+    ["silent", "no Rust evaluator input was captured"],
+    ["invalid", "no Rust evaluator input was captured"]
+  ])("leaves the cache empty when Quint ends in mode %s", async (mode, message) => {
+    vi.stubEnv("FAKE_QUINT_MODE", mode)
+
+    await expect(compile()).rejects.toThrow(message)
+    expect(cacheFiles()).toEqual([])
+  })
+
+  it("keeps a compiled payload when only the probe simulation fails", async () => {
+    vi.stubEnv("FAKE_QUINT_MODE", "violation")
+
+    expect((await compile()).cacheHit).toBe(false)
+    expect((await compile()).cacheHit).toBe(true)
+  })
+
+  it("refuses to cache a spec that changed while Quint read it", async () => {
+    vi.stubEnv("FAKE_QUINT_MODE", "edit")
+    vi.stubEnv("FAKE_QUINT_EDIT", path.join(root, "leaf.qnt"))
+
+    await expect(compile()).rejects.toThrow("changed while Quint compiled it")
+    expect(cacheFiles()).toEqual([])
+  })
+
+  it("removes the temporary capture and its listeners on interruption", async () => {
+    vi.stubEnv("FAKE_QUINT_MODE", "hang")
+    const listeners = () => ["exit", "SIGINT", "SIGTERM"].map((event) => process.listenerCount(event))
+    const before = listeners()
+    const fiber = Effect.runFork(ensureCompiledEvaluatorInput({
+      spec: path.join(root, "main.qnt"),
+      cacheDir: path.join(root, "cache dir"),
+      quintBin: path.join(root, "bin", isWindows ? "quint.cmd" : "quint")
+    }))
+    await vi.waitFor(() => expect(quintStarts()).toBe(1), 10_000)
+    await vi.waitFor(() => expect(cacheFiles()).toHaveLength(1), 10_000)
+
+    await Effect.runPromise(Fiber.interrupt(fiber))
+
+    expect(cacheFiles()).toEqual([])
+    expect(listeners()).toEqual(before)
+  })
+
+  it.skipIf(isWindows).each(["SIGINT", "SIGTERM"] as const)(
+    "leaves no files or child processes when %s kills the host",
+    async (signal) => {
+      const child = spawn(process.execPath, [
+        path.join(fixtures, "compile-in-process.mjs"),
+        path.join(root, "main.qnt"),
+        path.join(root, "cache dir"),
+        path.join(root, "bin/quint")
+      ], { env: { ...process.env, FAKE_QUINT_MODE: "hang" }, stdio: "ignore" })
+      const exited = new Promise((resolve) => child.on("exit", (_code, by) => resolve(by)))
+      const captured = () => cacheFiles().flatMap((dir) => fs.readdirSync(path.join(root, "cache dir", dir)))
+      await vi.waitFor(() => expect(captured()).toEqual(["input.json"]), 10_000)
+
+      child.kill(signal)
+
+      expect(await exited).toBe(signal)
+      expect(cacheFiles()).toEqual([])
+      // The arguments of the fake CLI name the spec, which lives under this test's root.
+      const survivors = execFileSync("ps", ["-eo", "args"], { encoding: "utf8" })
+        .split("\n").filter((line) => line.includes("fake-quint.mjs") && line.includes(root))
+      expect(survivors).toEqual([])
+    }
+  )
+
+  it("caches under the evaluator that the compile itself installed", async () => {
+    fs.rmSync(path.join(root, "home"), { recursive: true })
+    vi.stubEnv("FAKE_QUINT_MODE", "install")
+
+    expect((await compile()).cacheHit).toBe(false)
+    expect((await compile()).cacheHit).toBe(true)
+  })
+
+  it("fails without caching when no evaluator is installed after the compile", async () => {
+    fs.rmSync(path.join(root, "home"), { recursive: true })
+
+    await expect(compile()).rejects.toThrow("Failed to locate Rust evaluator")
+    expect(cacheFiles()).toEqual([])
+  })
+
+  it("reports an entry that cannot be written and removes the capture", async () => {
+    const { compiledInputPath } = await compile()
+    fs.rmSync(compiledInputPath)
+    fs.mkdirSync(compiledInputPath)
+
+    await expect(compile()).rejects.toThrow("Failed to write compiled input")
+    expect(cacheFiles()).toEqual([path.basename(compiledInputPath)])
+  })
+
+  it("rejects an empty cache directory", async () => {
+    await expect(compile({ cacheDir: "" })).rejects.toThrow("Invalid compiled cache directory")
+  })
+
+  it("is available as a promise from the simple API", async () => {
+    const result = await compileEvaluatorInput({
+      spec: path.join(root, "main.qnt"),
+      cacheDir: path.join(root, "cache dir"),
+      quintBin: path.join(root, "bin", isWindows ? "quint.cmd" : "quint")
+    })
+
+    expect(result.cacheHit).toBe(false)
+  })
+})
+
+describe("NODE_OPTIONS preload", () => {
+  it("keeps existing options and survives spaces and backslashes in the path", () => {
+    // On POSIX a backslash is an ordinary file name character, so this covers the escaping
+    // that a Windows path needs.
+    const existing = write("existing.cjs", "console.log(\"existing\")")
+    const preload = write(isWindows ? "a dir\\pre load.cjs" : "a dir\\b/pre load.cjs", "console.log(\"preload\")")
+    const nodeOptions = appendNodeRequire(appendNodeRequire(undefined, existing), preload)
+
+    const output = execFileSync(process.execPath, ["-e", "0"], {
+      encoding: "utf8",
+      env: { ...process.env, NODE_OPTIONS: nodeOptions }
+    })
+
+    expect(output.trim().split(/\r?\n/)).toEqual(["existing", "preload"])
+  })
+
+  it("does not discard the caller's NODE_OPTIONS while compiling", async () => {
+    const marker = path.join(root, "marker")
+    const preload = write("caller.cjs", `require("node:fs").appendFileSync(${JSON.stringify(marker)}, "x")`)
+    vi.stubEnv("NODE_OPTIONS", appendNodeRequire(process.env["NODE_OPTIONS"], preload))
+
+    await compile()
+
+    expect(fs.existsSync(marker)).toBe(true)
+  })
+})
+
+describe("compiledCacheDir option", () => {
+  const spec = "counter.qnt"
+  const resolveWith = (opts: TraceGenerationOptions, env: Record<string, string> = {}) =>
+    Effect.runPromise(
+      resolveTraceGenerationOptions(opts).pipe(
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env)))
+      )
+    )
+
+  /** An adapter that records where its input came from and never starts a process. */
+  const makeAdapter = (compiledInputExists: boolean) => {
+    const loaded: Array<string> = []
+    const input = "{\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1}"
+    const adapter = makeCompiledEvaluatorTraceAdapter({
+      compiledInputExists: () => compiledInputExists,
+      cpuCount: () => 2,
+      getEvaluatorPath: () => "evaluator",
+      loadCachedInput: ({ cacheDir }) => {
+        loaded.push(cacheDir)
+        return decodeCompiledEvaluatorInput(input)
+      },
+      randomSeedHex: () => "a",
+      readCompiledInput: (file) => {
+        loaded.push(file)
+        return Effect.succeed(input)
+      },
+      runEvaluator: () => Effect.succeed({ exitCode: 0, stderr: "", stdout: "{\"status\":\"ok\",\"bestTraces\":[]}" })
+    })
+    const generate = (opts: TraceGenerationOptions) => Effect.runPromise(adapter.generate(opts, root))
+    return { adapter, generate, loaded }
+  }
+
+  it("takes its default from QUINT_COMPILED_CACHE_DIR", async () => {
+    const env = { QUINT_COMPILED_CACHE_DIR: "from-env" }
+
+    expect(await resolveWith({ spec }, env)).toEqual({ spec, compiledCacheDir: "from-env" })
+    expect(await resolveWith({ spec, compiledCacheDir: "explicit" }, env)).toEqual({
+      spec,
+      compiledCacheDir: "explicit"
+    })
+    expect(await resolveWith({ spec }, { QUINT_COMPILED_CACHE_DIR: "" })).toEqual({ spec })
+    expect(await resolveWith({ spec })).toEqual({ spec })
+  })
+
+  it("rejects an explicit TypeScript backend, which only disables the environment default", async () => {
+    const typescript = { spec, backend: "typescript" } as const
+
+    await expect(resolveWith({ ...typescript, compiledCacheDir: "cache" })).rejects.toThrow("cannot be combined")
+    expect(await resolveWith(typescript, { QUINT_COMPILED_CACHE_DIR: "from-env" })).toEqual(typescript)
+  })
+
+  it("selects the Rust evaluator even when QUINT_BACKEND names the TypeScript one", async () => {
+    const opts = await resolveWith({ spec, compiledCacheDir: "cache" }, { QUINT_BACKEND: "typescript" })
+
+    expect(makeAdapter(false).adapter.canGenerate(opts)).toBe(true)
+  })
+
+  it("does not apply to named-test mode", async () => {
+    const opts: TraceGenerationOptions = { spec, generation: { mode: "test", test: "scenario" } }
+
+    expect(await resolveWith(opts, { QUINT_COMPILED_CACHE_DIR: "from-env" })).toEqual(opts)
+  })
+
+  it("yields to an existing compiledInput and covers for a missing one", async () => {
+    const opts = { spec, compiledInput: "compiled.json", compiledCacheDir: "cache" }
+    const existing = makeAdapter(true)
+    const missing = makeAdapter(false)
+
+    await existing.generate(opts)
+    await missing.generate(opts)
+
+    expect(existing.loaded).toEqual(["compiled.json"])
+    expect(missing.loaded).toEqual(["cache"])
+  })
+
+  it.each([
+    [{ maxSamples: 3, nTraces: 4 }, "maxSamples (3) must be at least nTraces (4)"],
+    [{ maxSamples: 9 }, "maxSamples (9) must be at least nTraces (10, the default)"]
+  ])("rejects the sample budget %o before compiling", async (budget, message) => {
+    const { generate, loaded } = makeAdapter(false)
+
+    await expect(generate({ spec, compiledCacheDir: "cache", ...budget })).rejects.toThrow(message)
+    expect(loaded).toEqual([])
+  })
+
+  it("accepts a sample budget equal to the trace count", async () => {
+    const { generate, loaded } = makeAdapter(false)
+
+    await generate({ spec, compiledCacheDir: "cache", maxSamples: 4, nTraces: 4 })
+    expect(loaded).toEqual(["cache"])
+  })
+})

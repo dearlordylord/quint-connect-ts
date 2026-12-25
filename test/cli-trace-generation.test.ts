@@ -391,6 +391,7 @@ describe("compiled evaluator trace adapter", () => {
       compiledInputExists: () => true,
       cpuCount: () => 1,
       getEvaluatorPath: () => "/fake/evaluator",
+      loadCachedInput: () => Effect.die("unexpected cache lookup"),
       randomSeedHex: () => "a",
       readCompiledInput,
       runEvaluator
@@ -604,6 +605,7 @@ progress
         compiledInputExists: () => true,
         cpuCount: () => 8,
         getEvaluatorPath: () => "/fake/quint_evaluator",
+        loadCachedInput: () => Effect.die("unexpected cache lookup"),
         randomSeedHex: () => "000000000000000a",
         readCompiledInput: () =>
           Effect.succeed("{\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1,\"seed\":null}"),

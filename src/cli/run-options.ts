@@ -40,6 +40,15 @@ export interface RunOptions extends CommonGenerationOptions {
    * cached input before sending to the evaluator.
    */
   readonly compiledInput?: string | undefined
+  /**
+   * Directory that caches compiled Rust evaluator inputs. The first run compiles the spec with
+   * Quint and stores the result. Later runs skip Quint until the spec, a transitive import,
+   * `main`, `init`, `step`, `invariants`, `witnesses`, or a tool version changes.
+   *
+   * Runs on the Rust evaluator. `QUINT_COMPILED_CACHE_DIR` supplies a default. An existing
+   * `compiledInput` file takes precedence.
+   */
+  readonly compiledCacheDir?: string | undefined
 }
 
 export type RunGenerationOptions = RunOptions
@@ -55,6 +64,7 @@ export interface TestGenerationOptions extends CommonGenerationOptions {
   readonly invariants?: never
   readonly witnesses?: never
   readonly compiledInput?: never
+  readonly compiledCacheDir?: never
 }
 
 /** Mode-safe generation options accepted by public generation and replay entrypoints. */

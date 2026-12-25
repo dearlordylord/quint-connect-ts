@@ -15,6 +15,8 @@ export type {
 export { defaultConfig } from "./driver/types.js"
 
 export type {
+  CompiledCacheResult,
+  CompileEvaluatorInputOptions,
   QuintRunGeneration,
   QuintTestGeneration,
   RunGenerationOptions,
@@ -23,7 +25,7 @@ export type {
   TraceGenerationMode,
   TraceGenerationOptions
 } from "./cli/quint.js"
-export { generateTraces, QuintError, QuintNotFoundError } from "./cli/quint.js"
+export { ensureCompiledEvaluatorInput, generateTraces, QuintError, QuintNotFoundError } from "./cli/quint.js"
 export type { TraceGenerationService } from "./cli/trace-generation.js"
 export { TraceGeneration, traceGenerationLayer } from "./cli/trace-generation.js"
 

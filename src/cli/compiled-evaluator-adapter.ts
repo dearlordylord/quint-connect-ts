@@ -1,10 +1,12 @@
 import spawn from "cross-spawn"
-import { Effect } from "effect"
-import { existsSync, readdirSync } from "node:fs"
+import { Effect, Option } from "effect"
+import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { cpus, homedir } from "node:os"
-import { join } from "node:path"
+import { cpus } from "node:os"
 
+import { loadCachedCompiledInput } from "./compiled-evaluator-cache.js"
+import type { CompileEvaluatorInputOptions } from "./compiled-evaluator-cache.js"
+import type { CompiledEvaluatorInput } from "./compiled-evaluator-input.js"
 import {
   decodeCompiledEvaluatorInput,
   makeRandomSeedHex,
@@ -15,11 +17,15 @@ import { QuintError, QuintNotFoundError } from "./errors.js"
 import { runManagedProcess } from "./managed-process.js"
 import { platformProcess } from "./platform-process.js"
 import type { PlatformProcessBoundary } from "./platform-process.js"
+import type { RunGenerationOptions, TraceGenerationOptions } from "./run-options.js"
+import { locateRustEvaluator } from "./rust-evaluator.js"
 import type { TraceGenerationAdapter } from "./trace-adapter.js"
 import { readTraceFiles, writeTraceFiles } from "./trace-files.js"
 import {
+  isCompiledCachePolicy,
   isCompiledEvaluatorPolicy,
   resolveTraceGenerationPolicy,
+  validateSampleBudget,
   validateTraceGenerationConfiguration
 } from "./trace-generation-policy.js"
 
@@ -57,6 +63,9 @@ type SpawnEvaluatorProcess = (
 interface CompiledEvaluatorAdapterDeps {
   readonly compiledInputExists: (path: string) => boolean
   readonly cpuCount: () => number
+  readonly loadCachedInput: (
+    opts: CompileEvaluatorInputOptions
+  ) => Effect.Effect<CompiledEvaluatorInput, QuintError | QuintNotFoundError>
   readonly getEvaluatorPath: () => string
   readonly randomSeedHex: () => string
   readonly readCompiledInput: (path: string) => Effect.Effect<string, QuintError>
@@ -64,29 +73,6 @@ interface CompiledEvaluatorAdapterDeps {
     evaluatorPath: string,
     inputStr: string
   ) => Effect.Effect<EvaluatorResult, QuintNotFoundError>
-}
-
-const getRustEvaluatorPath = (
-  processBoundary: PlatformProcessBoundary = platformProcess
-): string => {
-  const quintDir = join(homedir(), ".quint")
-  if (!existsSync(quintDir)) {
-    throw new Error(`Quint home directory not found: ${quintDir}`)
-  }
-  const preferredVersion = process.env["QUINT_EVALUATOR_VERSION"]
-  const dirs = readdirSync(quintDir).filter((dir) => dir.startsWith("rust-evaluator-")).sort()
-  if (dirs.length === 0) {
-    throw new Error("No Rust evaluator found in ~/.quint/. Run `quint run` once with --backend rust to download it.")
-  }
-  const preferred = preferredVersion
-    ? dirs.find((dir) => dir.includes(preferredVersion))
-    : undefined
-  const latest = preferred ?? dirs[dirs.length - 1]
-  const exePath = join(quintDir, latest, processBoundary.executableName("quint_evaluator"))
-  if (!existsSync(exePath)) {
-    throw new Error(`Rust evaluator binary not found: ${exePath}`)
-  }
-  return exePath
 }
 
 export const makeRunEvaluatorProcess = (
@@ -138,7 +124,8 @@ const runEvaluatorDirect = makeRunEvaluatorProcess()
 const defaultDeps: CompiledEvaluatorAdapterDeps = {
   compiledInputExists: existsSync,
   cpuCount: () => cpus().length,
-  getEvaluatorPath: getRustEvaluatorPath,
+  getEvaluatorPath: () => locateRustEvaluator().path,
+  loadCachedInput: (opts) => Effect.map(loadCachedCompiledInput(opts), ({ input }) => input),
   randomSeedHex: makeRandomSeedHex,
   readCompiledInput: (compiledInputPath) =>
     Effect.tryPromise({
@@ -148,25 +135,49 @@ const defaultDeps: CompiledEvaluatorAdapterDeps = {
   runEvaluator: runEvaluatorDirect
 }
 
+interface CompiledInputSource {
+  readonly options: RunGenerationOptions
+  readonly load: Effect.Effect<CompiledEvaluatorInput, QuintError | QuintNotFoundError>
+}
+
+const selectCompiledInput = (
+  deps: CompiledEvaluatorAdapterDeps,
+  opts: TraceGenerationOptions
+): Option.Option<CompiledInputSource> => {
+  const policy = resolveTraceGenerationPolicy(opts)
+  if (isCompiledEvaluatorPolicy(policy) && deps.compiledInputExists(policy.options.compiledInput)) {
+    return Option.some({
+      options: policy.options,
+      load: Effect.suspend(() => deps.readCompiledInput(policy.options.compiledInput)).pipe(
+        Effect.flatMap(decodeCompiledEvaluatorInput)
+      )
+    })
+  }
+  if (isCompiledCachePolicy(policy)) {
+    return Option.some({
+      options: policy.options,
+      load: Effect.suspend(() => deps.loadCachedInput({ ...policy.options, cacheDir: policy.options.compiledCacheDir }))
+    })
+  }
+  return Option.none()
+}
+
 export const makeCompiledEvaluatorTraceAdapter = (
   deps: CompiledEvaluatorAdapterDeps = defaultDeps
 ): TraceGenerationAdapter => ({
-  canGenerate: (opts) => {
-    const policy = resolveTraceGenerationPolicy(opts)
-    return isCompiledEvaluatorPolicy(policy) && deps.compiledInputExists(policy.options.compiledInput)
-  },
+  canGenerate: (opts) => Option.isSome(selectCompiledInput(deps, opts)),
   generate: (opts, outDir) =>
     Effect.gen(function*() {
-      const policy = resolveTraceGenerationPolicy(opts)
-      if (!isCompiledEvaluatorPolicy(policy)) {
-        return yield* new QuintError({ message: "Compiled input path is required for compiled evaluator generation" })
+      const source = selectCompiledInput(deps, opts)
+      if (Option.isNone(source)) {
+        return yield* new QuintError({ message: "Compiled evaluator generation requires a compiled input" })
       }
-      yield* validateTraceGenerationConfiguration(policy.options)
-      const rawInput = yield* deps.readCompiledInput(policy.options.compiledInput)
-      const compiledInput = yield* decodeCompiledEvaluatorInput(rawInput)
+      const { load, options } = source.value
+      yield* validateTraceGenerationConfiguration(options)
+      yield* validateSampleBudget(options)
       const { input, seedHex } = patchCompiledEvaluatorInput(
-        compiledInput,
-        policy.options,
+        yield* load,
+        options,
         deps.cpuCount(),
         deps.randomSeedHex()
       )
