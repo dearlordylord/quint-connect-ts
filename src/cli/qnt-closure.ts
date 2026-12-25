@@ -30,7 +30,8 @@ const readIfPresent = (path: string): Effect.Effect<Option.Option<Uint8Array>, Q
 // Mirrors the Quint lexer: strings have no escapes and may span lines, block comments do not
 // nest, and whichever token opens first wins. `from` is a keyword, so a string that follows it
 // is always an import source. This holds for `import`, `export`, and instance declarations.
-const TOKEN = /\/\/[^\r\n]*|#![^\r\n]*|\/\*[\s\S]*?\*\/|"[^"]*"|[A-Za-z_][A-Za-z0-9_]*/g
+// Only a line feed ends a line comment. A lone carriage return does not.
+const TOKEN = /\/\/[^\n]*|#![^\n]*|\/\*[\s\S]*?\*\/|"[^"]*"|[A-Za-z_][A-Za-z0-9_]*/g
 
 const importSources = (source: string): ReadonlyArray<string> => {
   const tokens = Array.from(source.matchAll(TOKEN), ([token]) => token)

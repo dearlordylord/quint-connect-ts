@@ -119,6 +119,12 @@ describe("Quint import closure", () => {
     expect(await closureOf("main.qnt")).toEqual(["afterString.qnt", "main.qnt", "real.qnt"])
   })
 
+  it("does not end a line comment at a lone carriage return", async () => {
+    write("main.qnt", "module main {\n  // note\rimport leaf.* from \"./leaf\"\n}\n")
+
+    expect(await closureOf("main.qnt")).toEqual(["main.qnt"])
+  })
+
   it("terminates on import cycles", async () => {
     write("leaf.qnt", "module leaf { import main.* from \"./main\" }")
 
