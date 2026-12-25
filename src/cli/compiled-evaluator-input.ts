@@ -13,7 +13,7 @@ interface PatchedCompiledInput {
   readonly seedHex: string
 }
 
-interface CompiledEvaluatorInput {
+export interface CompiledEvaluatorInput {
   readonly source: string
   readonly runtime: {
     readonly nruns?: number | undefined
@@ -80,10 +80,10 @@ export const patchCompiledEvaluatorInput = (
 
   const seedBigint = opts.seed !== undefined ? parseSeed(opts.seed) : BigInt(`0x${randomSeedHex}`)
   const seedHex = `0x${seedBigint.toString(HEX_RADIX)}`
-  const seedReplaced = patchedInput.replace(/"seed":\s*(?:null|undefined|\d+)/, `"seed":${seedBigint}`)
-  patchedInput = seedReplaced === patchedInput
-    ? patchedInput.replace(/}\s*$/, `,"seed":${seedBigint}}`)
-    : seedReplaced
+  const seedField = /"seed":\s*(?:null|undefined|\d+)/
+  patchedInput = seedField.test(patchedInput)
+    ? patchedInput.replace(seedField, `"seed":${seedBigint}`)
+    : patchedInput.replace(/}\s*$/, `,"seed":${seedBigint}}`)
 
   return { input: patchedInput, seedHex }
 }

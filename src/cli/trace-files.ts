@@ -70,7 +70,8 @@ export const readTraceFiles = (
         Schema.decodeUnknownEffect(ItfTrace)(json),
         (e) => new QuintError({ message: `Failed to parse ITF trace ${file}: ${e}` })
       )
-      traces.push(trace)
+      // Quint 0.35.0 lists the MBT variables twice when it writes traces from the Rust backend.
+      traces.push({ ...trace, vars: Array.from(new Set(trace.vars)) })
     }
     return traces
   })
