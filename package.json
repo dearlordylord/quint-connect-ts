@@ -49,7 +49,7 @@
   "homepage": "https://github.com/dearlordylord/quint-connect-ts#readme",
   "scripts": {
     "prepare": "husky",
-    "build": "rm -rf dist tsconfig.build.tsbuildinfo && tsc -p tsconfig.build.json && cp src/cli/capture-evaluator-input.cjs dist/cli/",
+    "build": "node -e \"for (const path of ['dist', 'tsconfig.build.tsbuildinfo']) fs.rmSync(path, { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node -e \"fs.copyFileSync('src/cli/capture-evaluator-input.cjs', 'dist/cli/capture-evaluator-input.cjs')\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -57,9 +57,9 @@
     "test:packed-consumer:built": "node scripts/packed-consumer-smoke.mjs",
     "test:watch": "vitest",
     "test:windows": "vitest run test/windows-lifecycle.test.ts test/compiled-evaluator-cache.test.ts",
-    "lint": "eslint src test examples --ext .ts && jscpd src",
-    "lint:fix": "eslint src test examples --ext .ts --fix",
-    "check-format": "eslint src test examples --ext .ts --rule '@effect/dprint: error'",
+    "lint": "eslint src test examples && jscpd src",
+    "lint:fix": "eslint src test examples --fix",
+    "check-format": "eslint src test examples",
     "check:package-contract": "node --test scripts/package-contract.test.mjs",
     "check:packed-consumer-graph": "node --test scripts/packed-consumer-graph.test.mjs",
     "check:test-tooling": "node scripts/check-test-tooling.mjs",
@@ -107,7 +107,7 @@
     "effect": "^4.1.4"
   },
   "lint-staged": {
-    "*.ts": "eslint --fix"
+    "*.{ts,cjs}": "eslint --fix"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
