@@ -202,6 +202,7 @@ Pass the test function from your own vitest/`@effect/vitest` instance as the fir
 - `quintRun(opts)`: generate traces via `quint run --mbt` and replay them through a driver. Returns `Effect<{ tracesReplayed, seed }>`.
 - `quintRunWithTraceGeneration(opts)`: run with an injected `TraceGeneration` service for testing without subprocesses or files.
 - `generateTraces(opts)`: spawn quint and parse ITF traces without replaying.
+- `ensureCompiledEvaluatorInput(opts)`: compile a spec into a cache directory, or find the earlier result. The simple API exports it as `compileEvaluatorInput(opts)`, which returns a promise. See [Compiled input cache](#compiled-input-cache).
 - `ItfOption(schema)`: Effect Schema that decodes Quint's Option variant to `A | undefined`.
 - `ITFBigInt`, `ITFSet(item)`, `ITFMap(key, value)`: ITF type schemas.
 
@@ -227,6 +228,7 @@ Shared by `run`, `quintRun`, and `generateTraces`:
 | `verbose` | `boolean` | `false` | Sets `QUINT_VERBOSE=true`. Quint logs detailed simulation output to stderr. |
 | `traceDir` | `string` | temp dir | Directory to write ITF trace files. Files are kept after run. Inspect the generated traces to debug a failing test. |
 | `compiledInput` | `string` | — | Run mode only: path to Quint's compiled Rust evaluator input. When present and readable, replay uses the compiled evaluator directly. |
+| `compiledCacheDir` | `string` | `QUINT_COMPILED_CACHE_DIR` | Run mode only: directory that caches compiled Rust evaluator inputs. See [Compiled input cache](#compiled-input-cache). |
 
 Named-test mode uses an escaped, anchored `quint test --match` expression, so only the requested test runs:
 
@@ -238,7 +240,7 @@ quintRun({
 })
 ```
 
-`quint test` does not provide Quint's `--mbt` instrumentation. The selected Quint test must therefore store its replay action in the state as `{ tag: string, value: record }`; point the driver at that field with `config: () => ({ nondetPath: ["replayAction"] })`. Both generation modes use the same validated ITF and replay pipeline. Test mode accepts `maxSamples`; run-only fields such as `nTraces`, `maxSteps`, `init`, `step`, invariants, witnesses, and `compiledInput` are excluded by the public TypeScript contract.
+`quint test` does not provide Quint's `--mbt` instrumentation. The selected Quint test must therefore store its replay action in the state as `{ tag: string, value: record }`; point the driver at that field with `config: () => ({ nondetPath: ["replayAction"] })`. Both generation modes use the same validated ITF and replay pipeline. Test mode accepts `maxSamples`; run-only fields such as `nTraces`, `maxSteps`, `init`, `step`, invariants, witnesses, `compiledInput`, and `compiledCacheDir` are excluded by the public TypeScript contract.
 
 Executable selection is exact: `quintBin` overrides `QUINT_BIN`, which overrides `quint` on `PATH`. Only an unconfigured, missing PATH command falls back to `npx @informalsystems/quint`; an explicit missing executable fails without fallback. For backend selection, `backend` overrides `QUINT_BACKEND`, then defaults to `typescript`, and an invalid environment value fails before temporary files or subprocesses are created.
 
@@ -343,6 +345,54 @@ The default `nTraces` is 10, which would generate 10 identical traces for a dete
 The default backend, `"typescript"`, requires no extra dependencies. Set `backend: "rust"` to use the more mature Rust evaluator, which requires a separate download.
 
 Known issue: `--backend typescript` corrupts `mbt::actionTaken` for specs where the step action is a single body (not `any { ... }` with named disjuncts). All states will show `actionTaken: "init"` instead of the actual action name. This is a [Quint bug](https://github.com/informalsystems/quint) in the TypeScript simulator's `Context.shift()`, which does not reset metadata between steps. Specs using `any { ... }` are unaffected.
+
+### Compiled input cache
+
+Quint parses, typechecks, and flattens a spec on every run. For a spec with many imports this takes far longer than the simulation. Set `compiledCacheDir` to do that work once:
+
+```ts
+await run({
+  spec: "specs/main.qnt",
+  driver: myDriver,
+  compiledCacheDir: ".quint-cache",
+  nTraces: 8,
+  maxSamples: 16,
+  maxSteps: 20,
+})
+```
+
+The first run compiles the spec and stores the result as `<spec>-<hash>.evaluator.json`. Later runs send the stored result straight to the Rust evaluator. Add the directory to `.gitignore`. You can keep it between CI runs and delete it at any time.
+
+A new entry is compiled when any of these change:
+
+- the spec or a file that it imports, directly or transitively;
+- `main`, `init`, `step`, `invariants`, or `witnesses`;
+- the version of Quint or of the Rust evaluator.
+
+Changes to TypeScript code, `seed`, `nTraces`, `maxSamples`, and `maxSteps` reuse the entry. Old entries are not removed. The key contains the version number of Quint and not its files, so delete the cache if you modify an installed Quint.
+
+The cache always runs on the Rust evaluator, whatever `QUINT_BACKEND` says:
+
+- `compiledCacheDir` together with `backend: "typescript"` fails with `QuintError`. An explicit `backend: "typescript"` only switches off the `QUINT_COMPILED_CACHE_DIR` default.
+- If `compiledInput` names an existing file, that file is used and the cache is not.
+- Quint downloads the evaluator on the first compile if it is missing. `QUINT_HOME` and `QUINT_EVALUATOR_VERSION` select the installation.
+
+Set `maxSamples` and `maxSteps` explicitly. With `compiledInput` or `compiledCacheDir` they default to `10000` and `10`, and every run simulates all `maxSamples`. The evaluator returns at most one trace per sample, so `maxSamples` below `nTraces` fails with `QuintError`. `nTraces` defaults to `10`.
+
+A cache hit does not start Quint when `quint` is installed by npm or pnpm. For other wrappers, such as mise shims or the `npx` fallback, each run asks `quint --version` first.
+
+To fill the cache before the tests start, for example in a Vitest global setup, call `compileEvaluatorInput`:
+
+```ts
+import { compileEvaluatorInput } from "@firfi/quint-connect"
+
+const { compiledInputPath, cacheHit, hash } = await compileEvaluatorInput({
+  spec: "specs/main.qnt",
+  cacheDir: ".quint-cache",
+})
+```
+
+It accepts `spec`, `cacheDir`, `main`, `init`, `step`, `invariants`, `witnesses`, `quintBin`, and `verbose`. Workers that miss on the same key at the same time each compile the spec, and the entry stays valid.
 
 ## License
 

@@ -15,6 +15,7 @@ Release checks cover the source code and the package installed by consumers.
 - imports the default, Effect, Vitest, and Vitest Simple entrypoints without Zod installed;
 - verifies the installed manifest has the expected package version and exact parser dependency;
 - runs a huge integer through one real trace and state check via the explicit local `quintBin` and an Effect release satisfying `^4.1.4`;
+- when a Rust evaluator is installed, replays the same integer through `compiledCacheDir` and checks the cache hit, and otherwise prints that this check was skipped;
 - checks that the installed `@firfi/quint-connect`, its parser dependency, and the consumer resolve to one compatible Effect runtime without a peer override;
 - executes the packed `intent` bin and verifies its expected missing-optional-tool diagnostic;
 - installs Zod only after the Effect-only check, then runs the default/simple API through a real Zod-decoded trace;

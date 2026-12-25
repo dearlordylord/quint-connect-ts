@@ -221,6 +221,23 @@ await run({
 })
 ```
 
+### Skip recompilation of large specs
+
+Quint recompiles the spec on every run. Cache the compiled result when that is slow:
+
+```ts
+await run({
+  spec: specPath,
+  driver: myDriver,
+  compiledCacheDir: ".quint-cache", // add to .gitignore
+  nTraces: 8,
+  maxSamples: 16, // must be >= nTraces; the default 10000 is slow
+  maxSteps: 20,
+})
+```
+
+This runs on the Rust evaluator and cannot be combined with `backend: "typescript"`. Edits to the spec or any imported `.qnt` file recompile it. `compileEvaluatorInput({ spec, cacheDir })` fills the cache ahead of time.
+
 ### Run without state checking (smoke test)
 
 Omit `stateCheck` to verify the driver doesn't crash on spec actions:
