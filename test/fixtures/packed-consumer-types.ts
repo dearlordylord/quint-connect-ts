@@ -1,6 +1,13 @@
-import { defineDriver as defineSimpleDriver, run, stateCheck as simpleStateCheck } from "@firfi/quint-connect"
+import {
+  compileEvaluatorInput,
+  defineDriver as defineSimpleDriver,
+  run,
+  stateCheck as simpleStateCheck
+} from "@firfi/quint-connect"
+import type { CompiledCacheResult } from "@firfi/quint-connect"
 import {
   defineDriver as defineEffectDriver,
+  ensureCompiledEvaluatorInput,
   ITFBigInt,
   quintRun,
   stateCheck as effectStateCheck
@@ -26,6 +33,7 @@ const simpleDriver = defineSimpleDriver(
 const simpleProgram: Promise<{ readonly tracesReplayed: number; readonly seed: string }> = run({
   spec: "./packed consumer spec.qnt",
   driver: simpleDriver,
+  compiledCacheDir: "./.quint-cache",
   stateCheck: simpleStateCheck(
     (raw) => SimpleCounterState.parse(raw),
     (specState, implementationState) => specState.count === implementationState.count
@@ -55,5 +63,11 @@ const effectProgram = quintRun({
   )
 })
 
+const compileOptions = { spec: "./packed consumer spec.qnt", cacheDir: "./.quint-cache", invariants: ["safe"] }
+const simpleCompile: Promise<CompiledCacheResult> = compileEvaluatorInput(compileOptions)
+const effectCompile = ensureCompiledEvaluatorInput(compileOptions)
+
+void simpleCompile
+void effectCompile
 void simpleProgram
 void effectProgram
