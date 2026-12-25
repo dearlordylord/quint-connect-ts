@@ -467,7 +467,8 @@ describe("compiledCacheDir option", () => {
 
   it.each([
     [{ maxSamples: 3, nTraces: 4 }, "maxSamples (3) must be at least nTraces (4)"],
-    [{ maxSamples: 9 }, "maxSamples (9) must be at least nTraces (10, the default)"]
+    [{ maxSamples: 9 }, "maxSamples (9) must be at least nTraces (10, the default)"],
+    [{ nTraces: 10001 }, "maxSamples (10000, the default) must be at least nTraces (10001)"]
   ])("rejects the sample budget %o before compiling", async (budget, message) => {
     const { generate, loaded } = makeAdapter(false)
 

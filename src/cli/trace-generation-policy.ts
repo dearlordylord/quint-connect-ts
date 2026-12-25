@@ -96,11 +96,13 @@ export const resolveTraceGenerationOptions = (
 /** The evaluator stores at most one trace per sample, so a smaller budget would drop traces silently. */
 export const validateSampleBudget = (opts: RunGenerationOptions): Effect.Effect<void, QuintError> => {
   const nTraces = opts.nTraces ?? DEFAULT_N_TRACES
-  return opts.maxSamples !== undefined && opts.maxSamples < nTraces
+  const maxSamples = opts.maxSamples ?? DEFAULT_MAX_SAMPLES
+  const suffix = (value: number | undefined) => value === undefined ? ", the default" : ""
+  return maxSamples < nTraces
     ? Effect.fail(
       new QuintError({
-        message: `maxSamples (${opts.maxSamples}) must be at least nTraces (${nTraces}${
-          opts.nTraces === undefined ? ", the default" : ""
+        message: `maxSamples (${maxSamples}${suffix(opts.maxSamples)}) must be at least nTraces (${nTraces}${
+          suffix(opts.nTraces)
         })`
       })
     )
