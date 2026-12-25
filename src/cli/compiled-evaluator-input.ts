@@ -20,6 +20,8 @@ export interface CompiledEvaluatorInput {
     readonly nsteps?: number | undefined
     readonly ntraces?: number | undefined
     readonly nthreads?: number | undefined
+    /** The compiled spec itself, which the evaluator cannot run without. */
+    readonly parsed?: unknown
   }
 }
 
@@ -27,7 +29,8 @@ const CompiledEvaluatorRuntime = Schema.Struct({
   nruns: Schema.optional(Schema.Number),
   nsteps: Schema.optional(Schema.Number),
   ntraces: Schema.optional(Schema.Number),
-  nthreads: Schema.optional(Schema.Number)
+  nthreads: Schema.optional(Schema.Number),
+  parsed: Schema.optional(Schema.Unknown)
 })
 
 export const decodeCompiledEvaluatorInput = (

@@ -4,22 +4,28 @@ import { join } from "node:path"
 
 import { platformProcess } from "./platform-process.js"
 
-interface RustEvaluator {
-  /** Installation directory name, for example `rust-evaluator-v0.8.0`. */
-  readonly id: string
-  readonly path: string
-}
+/** Quint installs each evaluator release in its own directory, for example `rust-evaluator-v0.8.0`. */
+export const EVALUATOR_DIRECTORY_PREFIX = "rust-evaluator-"
 
-/** Locate the evaluator that runs compiled inputs. Throws when none is installed. */
-export const locateRustEvaluator = (): RustEvaluator => {
-  // Quint itself installs evaluators under QUINT_HOME when it is set.
-  const quintDir = process.env["QUINT_HOME"] ?? join(homedir(), ".quint")
+// Quint itself installs evaluators under QUINT_HOME when it is set.
+const quintHome = (): string => process.env["QUINT_HOME"] ?? join(homedir(), ".quint")
+
+/** Where Quint keeps the evaluator with this installation directory name. The file may not exist. */
+export const rustEvaluatorPath = (directory: string): string =>
+  join(quintHome(), directory, platformProcess.executableName("quint_evaluator"))
+
+/**
+ * Choose an evaluator for a `compiledInput` file, which does not say which one it was made for:
+ * the one that QUINT_EVALUATOR_VERSION names, or else the newest. Throws when none is installed.
+ */
+export const locateRustEvaluator = (): string => {
+  const quintDir = quintHome()
   if (!existsSync(quintDir)) {
     throw new Error(`Quint home directory not found: ${quintDir}`)
   }
   const preferredVersion = process.env["QUINT_EVALUATOR_VERSION"]
   const dirs = readdirSync(quintDir)
-    .filter((dir) => dir.startsWith("rust-evaluator-"))
+    .filter((dir) => dir.startsWith(EVALUATOR_DIRECTORY_PREFIX))
     .sort((left, right) => left.localeCompare(right, "en", { numeric: true }))
   if (dirs.length === 0) {
     throw new Error(
@@ -29,10 +35,9 @@ export const locateRustEvaluator = (): RustEvaluator => {
   const preferred = preferredVersion
     ? dirs.find((dir) => dir.includes(preferredVersion))
     : undefined
-  const id = preferred ?? dirs[dirs.length - 1]
-  const path = join(quintDir, id, platformProcess.executableName("quint_evaluator"))
+  const path = rustEvaluatorPath(preferred ?? dirs[dirs.length - 1])
   if (!existsSync(path)) {
     throw new Error(`Rust evaluator binary not found: ${path}`)
   }
-  return { id, path }
+  return path
 }

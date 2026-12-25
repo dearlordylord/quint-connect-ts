@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { afterEach, beforeEach, expect } from "vitest"
+import { afterEach, beforeEach, expect, vi } from "vitest"
 
 import { ITFBigInt } from "@firfi/itf-trace-parser/effect"
 import { ITFBigInt as ITFBigIntZod } from "@firfi/itf-trace-parser/zod"
@@ -568,7 +568,10 @@ describe.skipIf(!hasRustEvaluator)("Integration: compiledCacheDir (requires an i
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "qc real cache "))
     cacheDir = path.join(dir, "cache")
   })
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
 
   it("replays from a cache that the first run creates and the second one hits", { timeout: 30000 }, async () => {
     const replay = async () => {
@@ -611,7 +614,7 @@ describe.skipIf(!hasRustEvaluator)("Integration: compiledCacheDir (requires an i
     const fastest = Math.min(warm.elapsed, (await replay()).elapsed)
 
     expect(others).toEqual([])
-    expect(entry).toMatch(/^counter-[0-9a-f]{16}\.evaluator\.json$/)
+    expect(entry).toMatch(/^counter-[0-9a-f]{16}\.rust-evaluator-v[\d.]+\.json$/)
     expect(cold.tracesReplayed).toBe(4)
     expect(cold.amounts).toHaveLength(24)
     expect(warm.tracesReplayed).toBe(4)
@@ -621,26 +624,35 @@ describe.skipIf(!hasRustEvaluator)("Integration: compiledCacheDir (requires an i
     expect(fastest).toBeLessThan(500)
   })
 
-  it.effect("generates the traces that the Quint CLI generates for the same seed", () =>
-    Effect.gen(function*() {
-      const opts = {
-        spec: path.join(specDir, "counter.qnt"),
-        nTraces: 3,
-        maxSamples: 3,
-        maxSteps: 5,
-        seed: "42"
-      }
-      const direct = yield* generateTraces({ ...opts, backend: "rust" })
-      const cached = yield* generateTraces({ ...opts, compiledCacheDir: cacheDir })
+  it.effect(
+    "generates the traces of the Quint CLI with all defaults and a newer evaluator installed",
+    () =>
+      Effect.gen(function*() {
+        const home = path.join(dir, "home")
+        fs.mkdirSync(path.join(home, "rust-evaluator-v999.0.0"), { recursive: true })
+        fs.writeFileSync(path.join(home, "rust-evaluator-v999.0.0", path.basename(locateRustEvaluator())), "")
+        const installed = path.resolve(locateRustEvaluator(), "../..")
+        for (const name of fs.readdirSync(installed).filter((entry) => entry.startsWith("rust-evaluator-"))) {
+          fs.symlinkSync(path.join(installed, name), path.join(home, name), "junction")
+        }
+        vi.stubEnv("QUINT_HOME", home)
+        const opts = { spec: path.join(specDir, "counter.qnt"), seed: "42" }
+        const direct = yield* generateTraces({ ...opts, backend: "rust" })
+        const missed = yield* generateTraces({ ...opts, compiledCacheDir: cacheDir })
+        const hit = yield* generateTraces({ ...opts, compiledCacheDir: cacheDir })
 
-      // Per-state #meta and the order of vars come from whichever program wrote the file.
-      const semantics = (traces: typeof direct) =>
-        traces.map(({ states, vars }) => ({
-          states: states.map(({ "#meta": _meta, ...values }) => values),
-          vars: [...vars].sort()
-        }))
-      expect(semantics(cached)).toEqual(semantics(direct))
-    }), { timeout: 30000 })
+        // Per-state #meta and the order of vars come from whichever program wrote the file.
+        const semantics = (traces: typeof direct) =>
+          traces.map(({ states, vars }) => ({
+            states: states.map(({ "#meta": _meta, ...values }) => values),
+            vars: [...vars].sort()
+          }))
+        expect(direct).toHaveLength(10)
+        expect(semantics(missed)).toEqual(semantics(direct))
+        expect(semantics(hit)).toEqual(semantics(direct))
+      }),
+    { timeout: 30000 }
+  )
 
   it.effect("runs the edited spec after a change to a transitive import", () =>
     Effect.gen(function*() {

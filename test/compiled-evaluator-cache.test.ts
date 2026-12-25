@@ -1,12 +1,13 @@
 import { ConfigProvider, Effect, Fiber } from "effect"
 import { execFileSync, spawn } from "node:child_process"
 import * as fs from "node:fs"
+import type * as fsPromises from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { makeCompiledEvaluatorTraceAdapter, makeRunEvaluatorProcess } from "../src/cli/compiled-evaluator-adapter.js"
-import { ensureCompiledEvaluatorInput } from "../src/cli/compiled-evaluator-cache.js"
+import { ensureCompiledEvaluatorInput, loadCachedCompiledInput } from "../src/cli/compiled-evaluator-cache.js"
 import type { CompileEvaluatorInputOptions } from "../src/cli/compiled-evaluator-cache.js"
 import { decodeCompiledEvaluatorInput } from "../src/cli/compiled-evaluator-input.js"
 import { appendNodeRequire } from "../src/cli/node-options.js"
@@ -16,6 +17,20 @@ import type { TraceGenerationOptions } from "../src/cli/run-options.js"
 import { resolveTraceGenerationOptions } from "../src/cli/trace-generation-policy.js"
 import { compileEvaluatorInput } from "../src/index.js"
 
+const fileSystem = vi.hoisted((): { beforeRename: ((target: string) => void) | undefined } => ({
+  beforeRename: undefined
+}))
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof fsPromises>()
+  return {
+    ...original,
+    rename: async (from: string, to: string) => {
+      fileSystem.beforeRename?.(to)
+      return original.rename(from, to)
+    }
+  }
+})
+
 const fixtures = path.resolve(import.meta.dirname, "fixtures")
 const isWindows = process.platform === "win32"
 
@@ -24,6 +39,8 @@ vi.setConfig({ testTimeout: 60_000 })
 
 let root: string
 let log: string
+let evaluatorStore: string
+let evaluatorBinary: string
 
 const write = (name: string, content: string): string => {
   const file = path.join(root, name)
@@ -43,24 +60,55 @@ const writeFakeQuint = (): string => {
   return file
 }
 
-const installEvaluator = (version: string) =>
-  write(`home/rust-evaluator-${version}/${platformProcess.executableName("quint_evaluator")}`, "")
+const evaluatorPath = (version: string, home = "home"): string =>
+  path.join(root, home, `rust-evaluator-${version}`, platformProcess.executableName("quint_evaluator"))
 
-const quintStarts = (): number =>
-  fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0
+/** Node.js under the evaluator's name. A hard link avoids copying the large Windows binary each time. */
+const installEvaluator = (version: string) => {
+  const file = evaluatorPath(version)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const install = isWindows ? fs.linkSync : fs.symlinkSync
+  install(evaluatorBinary, file)
+}
+
+/** The arguments of each Quint start. */
+const quintCalls = (): ReadonlyArray<unknown> =>
+  fs.existsSync(log)
+    ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((line): unknown => JSON.parse(line))
+    : []
+
+const quintStarts = (): number => quintCalls().length
 
 const cacheFiles = (): ReadonlyArray<string> => {
   const dir = path.join(root, "cache dir")
   return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []
 }
 
+const compileOptions = (overrides: Partial<CompileEvaluatorInputOptions> = {}): CompileEvaluatorInputOptions => ({
+  spec: path.join(root, "main.qnt"),
+  cacheDir: path.join(root, "cache dir"),
+  quintBin: path.join(root, "bin", isWindows ? "quint.cmd" : "quint"),
+  ...overrides
+})
+
 const compile = (overrides: Partial<CompileEvaluatorInputOptions> = {}) =>
-  Effect.runPromise(ensureCompiledEvaluatorInput({
-    spec: path.join(root, "main.qnt"),
-    cacheDir: path.join(root, "cache dir"),
-    quintBin: path.join(root, "bin", isWindows ? "quint.cmd" : "quint"),
-    ...overrides
-  }))
+  Effect.runPromise(ensureCompiledEvaluatorInput(compileOptions(overrides)))
+
+/** Whether the lookup hit, and the evaluator that the run then starts. */
+const load = async () => {
+  const { evaluatorPath: evaluator, result } = await Effect.runPromise(loadCachedCompiledInput(compileOptions()))
+  return { cacheHit: result.cacheHit, evaluator }
+}
+
+beforeAll(() => {
+  evaluatorStore = fs.mkdtempSync(path.join(os.tmpdir(), "qc-evaluator-"))
+  evaluatorBinary = isWindows ? path.join(evaluatorStore, "node.exe") : process.execPath
+  if (isWindows) {
+    fs.copyFileSync(process.execPath, evaluatorBinary)
+  }
+})
+
+afterAll(() => fs.rmSync(evaluatorStore, { recursive: true, force: true, maxRetries: 10 }))
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "qc compiled cache "))
@@ -73,11 +121,13 @@ beforeEach(() => {
   vi.stubEnv("QUINT_HOME", path.join(root, "home"))
   vi.stubEnv("QUINT_EVALUATOR_VERSION", undefined)
   vi.stubEnv("FAKE_QUINT_LOG", log)
+  vi.stubEnv("FAKE_QUINT_EVALUATOR_BINARY", evaluatorBinary)
 })
 
 afterEach(() => {
+  fileSystem.beforeRename = undefined
   vi.unstubAllEnvs()
-  fs.rmSync(root, { recursive: true, force: true })
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 })
 })
 
 describe("Quint import closure", () => {
@@ -143,7 +193,7 @@ describe("compiled input cache", () => {
 
     expect(first.cacheHit).toBe(false)
     expect(second).toEqual({ ...first, cacheHit: true })
-    expect(path.basename(first.compiledInputPath)).toBe(`main-${first.hash}.evaluator.json`)
+    expect(path.basename(first.compiledInputPath)).toBe(`main-${first.hash}.rust-evaluator-v1.0.0.json`)
     expect(first.hash).toMatch(/^[0-9a-f]{16}$/)
     expect(quintStarts()).toBe(1)
     expect(cacheFiles()).toEqual([path.basename(first.compiledInputPath)])
@@ -154,7 +204,7 @@ describe("compiled input cache", () => {
 
     const filler = "é".repeat(3 * 1024 * 1024)
     const expected =
-      `{"nruns":1,"nsteps":1,"ntraces":1,"nthreads":1,"filler":"${filler}","huge":9007199254740993,"seed":1}`
+      `{"parsed":{},"nruns":1,"nsteps":1,"ntraces":1,"nthreads":1,"filler":"${filler}","huge":9007199254740993,"seed":1}`
     expect(fs.readFileSync(compiledInputPath, "utf8") === expected).toBe(true)
   })
 
@@ -195,6 +245,29 @@ describe("compiled input cache", () => {
     expect((await compile({ invariants: ["b", "a"] })).cacheHit).toBe(true)
   })
 
+  it("passes every compile option to Quint, with a fixed seed and sorted properties", async () => {
+    const spec = path.join(root, "main.qnt")
+    await compile({ main: "m", init: "i", step: "s", invariants: ["b", "a"], witnesses: ["d", "c"] })
+    const reordered = await compile({ main: "m", init: "i", step: "s", invariants: ["a", "b"], witnesses: ["c", "d"] })
+
+    expect(reordered.cacheHit).toBe(true)
+    expect(quintCalls()).toEqual([[
+      ...["run", spec, "--mbt", "--backend", "rust"],
+      ...["--n-traces", "1", "--max-samples", "1", "--max-steps", "1", "--n-threads", "2", "--verbosity", "0"],
+      ...["--seed", "1", "--init", "i", "--step", "s", "--main", "m"],
+      ...["--invariants", "a", "b", "--witnesses", "c", "d"]
+    ]])
+  })
+
+  it("distinguishes equal contents at another path", async () => {
+    write("main.qnt", "module main {\n  import x.* from \"./a\"\n  import x.* from \"./b\"\n}\n")
+    write("a.qnt", "module x {}")
+    const first = await compile()
+    fs.renameSync(path.join(root, "a.qnt"), path.join(root, "b.qnt"))
+
+    expect((await compile()).hash).not.toBe(first.hash)
+  })
+
   it("distinguishes two entry specs that share one closure", async () => {
     write("a.qnt", "module a { import b.* from \"./b\" }")
     write("b.qnt", "module b { import a.* from \"./a\" }")
@@ -205,18 +278,55 @@ describe("compiled input cache", () => {
     expect(a.hash).not.toBe(b.hash)
   })
 
-  it("misses after a Quint or evaluator upgrade", async () => {
+  it("misses after a Quint upgrade", async () => {
     const original = await compile()
     vi.stubEnv("FAKE_QUINT_VERSION", "10.0.0")
-    const quintUpgrade = await compile()
-    installEvaluator("v1.9.0")
-    const evaluatorUpgrade = await compile()
-    installEvaluator("v1.10.0")
-    const secondUpgrade = await compile()
+    const upgraded = await compile()
 
-    const results = [original, quintUpgrade, evaluatorUpgrade, secondUpgrade]
-    expect(results.map(({ cacheHit }) => cacheHit)).toEqual([false, false, false, false])
-    expect(new Set(results.map(({ hash }) => hash)).size).toBe(4)
+    expect(upgraded.cacheHit).toBe(false)
+    expect(upgraded.hash).not.toBe(original.hash)
+  })
+
+  it("runs the evaluator that the selected Quint pins, on a miss and on a hit", async () => {
+    installEvaluator("v2.0.0")
+    vi.stubEnv("QUINT_EVALUATOR_VERSION", "v2.0.0")
+    const pinned = evaluatorPath("v1.0.0")
+
+    expect(await load()).toEqual({ cacheHit: false, evaluator: pinned })
+    expect(await load()).toEqual({ cacheHit: true, evaluator: pinned })
+
+    vi.stubEnv("FAKE_QUINT_VERSION", "10.0.0")
+    vi.stubEnv("FAKE_QUINT_EVALUATOR", "v2.0.0")
+    expect(await load()).toEqual({ cacheHit: false, evaluator: evaluatorPath("v2.0.0") })
+    expect(await load()).toEqual({ cacheHit: true, evaluator: evaluatorPath("v2.0.0") })
+  })
+
+  it("finds the evaluator of a restored entry under the QUINT_HOME of this machine", async () => {
+    await load()
+    fs.renameSync(path.join(root, "home"), path.join(root, "other home"))
+    vi.stubEnv("QUINT_HOME", path.join(root, "other home"))
+
+    expect(await load()).toEqual({ cacheHit: true, evaluator: evaluatorPath("v1.0.0", "other home") })
+    expect(quintStarts()).toBe(1)
+  })
+
+  it("compiles again when the evaluator of an entry is gone", async () => {
+    await load()
+    fs.rmSync(path.join(root, "home"), { recursive: true, maxRetries: 10 })
+    installEvaluator("v2.0.0")
+
+    expect(await load()).toEqual({ cacheHit: false, evaluator: evaluatorPath("v1.0.0") })
+    expect(await load()).toEqual({ cacheHit: true, evaluator: evaluatorPath("v1.0.0") })
+    expect(cacheFiles()).toHaveLength(1)
+  })
+
+  it("runs an evaluator that Quint keeps outside QUINT_HOME, and compiles each time", async () => {
+    fs.rmSync(path.join(root, "home"), { recursive: true })
+    vi.stubEnv("FAKE_QUINT_HOME", path.join(root, "wrapper home"))
+    const outside = { cacheHit: false, evaluator: evaluatorPath("v1.0.0", "wrapper home") }
+
+    expect(await load()).toEqual(outside)
+    expect(await load()).toEqual(outside)
   })
 
   it.skipIf(isWindows)("reads the Quint version from an installed package without starting it", async () => {
@@ -241,7 +351,17 @@ describe("compiled input cache", () => {
 
   it("replaces a damaged entry", async () => {
     const { compiledInputPath } = await compile()
-    for (const damaged of ["", "{\"nruns\":1", "{}", "not json"]) {
+    for (
+      const damaged of [
+        "",
+        "{\"nruns\":1",
+        "{}",
+        "not json",
+        "{\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1}",
+        "{\"parsed\":null,\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1}",
+        "{\"parsed\":{},\"nruns\":1,\"nsteps\":1,\"ntraces\":1}"
+      ]
+    ) {
       fs.writeFileSync(compiledInputPath, damaged)
       expect((await compile()).cacheHit).toBe(false)
       expect((await compile()).cacheHit).toBe(true)
@@ -254,6 +374,24 @@ describe("compiled input cache", () => {
     expect(new Set(results.map(({ hash }) => hash)).size).toBe(1)
     expect(cacheFiles()).toHaveLength(1)
     expect((await compile()).cacheHit).toBe(true)
+  })
+
+  it("accepts the entry of another worker when Windows refuses to replace it", async () => {
+    const refuse = () => {
+      throw Object.assign(new Error("operation not permitted"), { code: "EPERM" })
+    }
+    fileSystem.beforeRename = refuse
+    await expect(compile()).rejects.toThrow("Failed to write compiled input")
+    expect(cacheFiles()).toEqual([])
+
+    fileSystem.beforeRename = (target) => {
+      fs.writeFileSync(target, "{\"parsed\":{},\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1}")
+      refuse()
+    }
+    const { cacheHit, compiledInputPath } = await compile()
+
+    expect(cacheHit).toBe(false)
+    expect(cacheFiles()).toEqual([path.basename(compiledInputPath)])
   })
 
   it.each([
@@ -300,22 +438,26 @@ describe("compiled input cache", () => {
     expect(listeners()).toEqual(before)
   })
 
-  it.skipIf(isWindows).each(["SIGINT", "SIGTERM"] as const)(
-    "leaves no files or child processes when %s kills the host",
-    async (signal) => {
+  it.skipIf(isWindows).each(["SIGINT", "SIGTERM", "process.exit"] as const)(
+    "leaves no files or child processes when %s ends the host",
+    async (ending) => {
       const child = spawn(process.execPath, [
         path.join(fixtures, "compile-in-process.mjs"),
         path.join(root, "main.qnt"),
         path.join(root, "cache dir"),
         path.join(root, "bin/quint")
-      ], { env: { ...process.env, FAKE_QUINT_MODE: "hang" }, stdio: "ignore" })
-      const exited = new Promise((resolve) => child.on("exit", (_code, by) => resolve(by)))
+      ], { env: { ...process.env, FAKE_QUINT_MODE: "hang" }, stdio: ["ignore", "ignore", "ignore", "ipc"] })
+      const exited = new Promise((resolve) => child.on("exit", (code, by) => resolve(by ?? code)))
       const captured = () => cacheFiles().flatMap((dir) => fs.readdirSync(path.join(root, "cache dir", dir)))
-      await vi.waitFor(() => expect(captured()).toEqual(["input.json"]), 10_000)
+      await vi.waitFor(() => expect(captured()).toContain("input.json"), 10_000)
 
-      child.kill(signal)
+      if (ending === "process.exit") {
+        child.send("exit")
+      } else {
+        child.kill(ending)
+      }
 
-      expect(await exited).toBe(signal)
+      expect(await exited).toBe(ending === "process.exit" ? 0 : ending)
       expect(cacheFiles()).toEqual([])
       // The arguments of the fake CLI name the spec, which lives under this test's root.
       const survivors = execFileSync("ps", ["-eo", "args"], { encoding: "utf8" })
@@ -323,21 +465,6 @@ describe("compiled input cache", () => {
       expect(survivors).toEqual([])
     }
   )
-
-  it("caches under the evaluator that the compile itself installed", async () => {
-    fs.rmSync(path.join(root, "home"), { recursive: true })
-    vi.stubEnv("FAKE_QUINT_MODE", "install")
-
-    expect((await compile()).cacheHit).toBe(false)
-    expect((await compile()).cacheHit).toBe(true)
-  })
-
-  it("fails without caching when no evaluator is installed after the compile", async () => {
-    fs.rmSync(path.join(root, "home"), { recursive: true })
-
-    await expect(compile()).rejects.toThrow("Failed to locate Rust evaluator")
-    expect(cacheFiles()).toEqual([])
-  })
 
   it("reports an entry that cannot be written and removes the capture", async () => {
     const { compiledInputPath } = await compile()
@@ -402,6 +529,7 @@ describe("compiledCacheDir option", () => {
   /** An adapter that records where its input came from and never starts a process. */
   const makeAdapter = (compiledInputExists: boolean) => {
     const loaded: Array<string> = []
+    const evaluatorInputs: Array<unknown> = []
     const input = "{\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1}"
     const adapter = makeCompiledEvaluatorTraceAdapter({
       compiledInputExists: () => compiledInputExists,
@@ -409,17 +537,23 @@ describe("compiledCacheDir option", () => {
       getEvaluatorPath: () => "evaluator",
       loadCachedInput: ({ cacheDir }) => {
         loaded.push(cacheDir)
-        return decodeCompiledEvaluatorInput(input)
+        return Effect.map(decodeCompiledEvaluatorInput(input), (decoded) => ({
+          input: decoded,
+          evaluatorPath: "pinned evaluator"
+        }))
       },
       randomSeedHex: () => "a",
       readCompiledInput: (file) => {
         loaded.push(file)
         return Effect.succeed(input)
       },
-      runEvaluator: () => Effect.succeed({ exitCode: 0, stderr: "", stdout: "{\"status\":\"ok\",\"bestTraces\":[]}" })
+      runEvaluator: (evaluator, sent) => {
+        evaluatorInputs.push({ evaluator, ...JSON.parse(sent) })
+        return Effect.succeed({ exitCode: 0, stderr: "", stdout: "{\"status\":\"ok\",\"bestTraces\":[]}" })
+      }
     })
     const generate = (opts: TraceGenerationOptions) => Effect.runPromise(adapter.generate(opts, root))
-    return { adapter, generate, loaded }
+    return { adapter, evaluatorInputs, generate, loaded }
   }
 
   it("takes its default from QUINT_COMPILED_CACHE_DIR", async () => {
@@ -474,6 +608,19 @@ describe("compiledCacheDir option", () => {
 
     await expect(generate({ spec, compiledCacheDir: "cache", ...budget })).rejects.toThrow(message)
     expect(loaded).toEqual([])
+  })
+
+  it("defaults to the settings of quint run, which compiledInput does not share", async () => {
+    const { evaluatorInputs, generate } = makeAdapter(true)
+
+    await generate({ spec, seed: "1", compiledCacheDir: "cache" })
+    await generate({ spec, seed: "1", compiledInput: "compiled.json" })
+
+    const defaults = { nruns: 10000, ntraces: 10, nthreads: 2, seed: 1 }
+    expect(evaluatorInputs).toEqual([
+      { evaluator: "pinned evaluator", nsteps: 20, ...defaults },
+      { evaluator: "evaluator", nsteps: 10, ...defaults }
+    ])
   })
 
   it("reports the stderr of an evaluator that exits before it reads its input", async () => {

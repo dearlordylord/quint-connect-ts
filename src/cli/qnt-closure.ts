@@ -82,7 +82,6 @@ interface CompiledInputKeyParts {
   readonly spec: string
   readonly closure: ReadonlyArray<QntSourceFile>
   readonly quintVersion: string
-  readonly evaluatorId: string
   readonly main?: string | undefined
   readonly init?: string | undefined
   readonly step?: string | undefined
@@ -92,16 +91,18 @@ interface CompiledInputKeyParts {
 
 const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex")
 
-/** Everything that determines the compiled payload. Runtime options are patched in later. */
+/**
+ * Everything that determines the compiled payload. Runtime options are patched in later. The
+ * evaluator is not a part, because each Quint version pins the one release that it runs.
+ */
 export const computeCompiledInputKey = (
   parts: CompiledInputKeyParts
-): { readonly hash: string; readonly fileName: string } => {
+): { readonly hash: string; readonly entryName: string } => {
   const entry = basename(parts.spec)
   // JSON keeps the fields unambiguous: no value can run into its neighbour.
   const hash = sha256(JSON.stringify({
     format: CACHE_FORMAT_VERSION,
     quint: parts.quintVersion,
-    evaluator: parts.evaluatorId,
     entry,
     main: parts.main ?? null,
     init: parts.init ?? null,
@@ -112,5 +113,5 @@ export const computeCompiledInputKey = (
     files: parts.closure.map(({ content, path }) => [path, sha256(content)])
   })).slice(0, HASH_LENGTH)
   const slug = entry.replace(/\.qnt$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, MAX_SLUG_LENGTH)
-  return { hash, fileName: `${slug}-${hash}.evaluator.json` }
+  return { hash, entryName: `${slug}-${hash}` }
 }

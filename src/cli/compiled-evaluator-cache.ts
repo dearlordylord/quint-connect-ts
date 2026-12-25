@@ -1,8 +1,8 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Predicate, Schema } from "effect"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, rmSync } from "node:fs"
-import { readFile, rename } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { existsSync, mkdirSync, rmSync } from "node:fs"
+import { readdir, readFile, rename } from "node:fs/promises"
+import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import type { CompiledEvaluatorInput } from "./compiled-evaluator-input.js"
@@ -14,7 +14,7 @@ import { collectQntImportClosure, computeCompiledInputKey } from "./qnt-closure.
 import { makeRunQuintProcess, quintFailure } from "./quint-cli-adapter.js"
 import { resolveQuintVersion } from "./quint-version.js"
 import type { RunOptions } from "./run-options.js"
-import { locateRustEvaluator } from "./rust-evaluator.js"
+import { EVALUATOR_DIRECTORY_PREFIX, rustEvaluatorPath } from "./rust-evaluator.js"
 
 /** The options that Quint compiles into the evaluator input, and where to keep the result. */
 export interface CompileEvaluatorInputOptions
@@ -29,9 +29,14 @@ export interface CompiledCacheResult {
   readonly hash: string
 }
 
-interface CachedCompiledInput {
-  readonly result: CompiledCacheResult
+/** A compiled input and the evaluator that understands it. The format differs between releases. */
+export interface RunnableCompiledInput {
   readonly input: CompiledEvaluatorInput
+  readonly evaluatorPath: string
+}
+
+interface CachedCompiledInput extends RunnableCompiledInput {
+  readonly result: CompiledCacheResult
 }
 
 const CAPTURE_PRELOAD = fileURLToPath(new URL("./capture-evaluator-input.cjs", import.meta.url))
@@ -39,21 +44,55 @@ const CAPTURE_PRELOAD = fileURLToPath(new URL("./capture-evaluator-input.cjs", i
 const fileError = (label: string) => (cause: unknown): QuintError =>
   new QuintError({ message: `${label}: ${String(cause)}` })
 
-/** Without these fields, the run options could not be patched in and would be ignored. */
+/** Without the spec nothing can run, and without the other fields the run options would be ignored. */
 const decodeCacheEntry = (content: string): Effect.Effect<CompiledEvaluatorInput, QuintError> =>
   decodeCompiledEvaluatorInput(content).pipe(
     Effect.filterOrFail(
       ({ runtime }) =>
-        [runtime.nruns, runtime.nsteps, runtime.ntraces, runtime.nthreads].every((field) => field !== undefined),
-      () => new QuintError({ message: "Compiled evaluator input lacks its runtime fields" })
+        Predicate.isObject(runtime.parsed)
+        && [runtime.nruns, runtime.nsteps, runtime.ntraces, runtime.nthreads].every((field) => field !== undefined),
+      () => new QuintError({ message: "Compiled evaluator input lacks its spec or its runtime fields" })
     )
   )
 
-const readCacheEntry = (path: string): Effect.Effect<CompiledEvaluatorInput, QuintError> =>
+const readText = (path: string): Effect.Effect<string, QuintError> =>
   Effect.tryPromise({
     try: () => readFile(path, "utf-8"),
-    catch: fileError(`Failed to read compiled input ${path}`)
-  }).pipe(Effect.flatMap(decodeCacheEntry))
+    catch: fileError(`Failed to read ${path}`)
+  })
+
+const readCacheEntry = (path: string): Effect.Effect<CompiledEvaluatorInput, QuintError> =>
+  Effect.flatMap(readText(path), decodeCacheEntry)
+
+const ENTRY_SUFFIX = ".json"
+
+/**
+ * Find a usable entry and its evaluator. The file name records the installation directory of
+ * the evaluator that Quint ran, and not its path, so an entry also works on another machine.
+ */
+const findCacheEntry = (
+  cacheDir: string,
+  entryName: string
+): Effect.Effect<Option.Option<RunnableCompiledInput & { readonly path: string }>> =>
+  Effect.gen(function*() {
+    const names = yield* Effect.orElseSucceed(Effect.tryPromise(() => readdir(cacheDir)), () => [])
+    for (const name of names) {
+      if (!name.startsWith(`${entryName}.${EVALUATOR_DIRECTORY_PREFIX}`) || !name.endsWith(ENTRY_SUFFIX)) {
+        continue
+      }
+      const evaluatorPath = rustEvaluatorPath(name.slice(entryName.length + 1, -ENTRY_SUFFIX.length))
+      // Quint downloads a missing evaluator when it compiles, so its absence is a miss. So is
+      // an unreadable or damaged entry, which the compile replaces.
+      if (existsSync(evaluatorPath)) {
+        const path = join(cacheDir, name)
+        const input = yield* Effect.option(readCacheEntry(path))
+        if (Option.isSome(input)) {
+          return Option.some({ path, input: input.value, evaluatorPath })
+        }
+      }
+    }
+    return Option.none()
+  })
 
 /**
  * A private directory for one capture. It is removed on every exit path, including a signal
@@ -121,7 +160,7 @@ const buildCompileArgs = (opts: CompileEvaluatorInputOptions): ReadonlyArray<str
 const captureCompiledInput = (
   opts: CompileEvaluatorInputOptions,
   capturePath: string
-): Effect.Effect<CompiledEvaluatorInput, QuintError | QuintNotFoundError> =>
+): Effect.Effect<RunnableCompiledInput, QuintError | QuintNotFoundError> =>
   Effect.gen(function*() {
     const runQuint = makeRunQuintProcess(undefined, undefined, () => ({
       ...process.env,
@@ -129,7 +168,10 @@ const captureCompiledInput = (
       QUINT_CONNECT_CAPTURE_TMP: capturePath
     }))
     const result = yield* runQuint(buildCompileArgs(opts), opts.verbose === true, opts.quintBin)
-    const captured = yield* Effect.option(readCacheEntry(capturePath))
+    const captured = yield* Effect.option(Effect.all({
+      input: readCacheEntry(capturePath),
+      evaluatorPath: readText(`${capturePath}.evaluator`)
+    }))
     if (Option.isSome(captured)) {
       // Quint starts the evaluator only after the spec compiles. A failure after that point,
       // such as an invariant that the single sample violates, belongs to the real run.
@@ -155,11 +197,6 @@ const publish = (capturePath: string, cachePath: string): Effect.Effect<void, Qu
     Effect.catch((error) => readCacheEntry(cachePath).pipe(Effect.asVoid, Effect.mapError(() => error)))
   )
 
-const locateEvaluator = Effect.try({
-  try: locateRustEvaluator,
-  catch: fileError("Failed to locate Rust evaluator")
-})
-
 export const loadCachedCompiledInput = (
   opts: CompileEvaluatorInputOptions
 ): Effect.Effect<CachedCompiledInput, QuintError | QuintNotFoundError> =>
@@ -170,42 +207,36 @@ export const loadCachedCompiledInput = (
       )
     )
     const quintVersion = yield* resolveQuintVersion(opts.quintBin)
-    const closure = yield* collectQntImportClosure(opts.spec)
-    const keyFor = (evaluatorId: string, files: typeof closure) => {
-      const { fileName, hash } = computeCompiledInputKey({ ...opts, quintVersion, evaluatorId, closure: files })
-      return { hash, path: join(cacheDir, fileName) }
-    }
+    const computeKey = Effect.map(
+      collectQntImportClosure(opts.spec),
+      (closure) => computeCompiledInputKey({ ...opts, quintVersion, closure })
+    )
+    const { entryName, hash } = yield* computeKey
 
-    // Quint downloads a missing evaluator during the compile below, so its absence is a miss.
-    const installed = yield* Effect.option(locateEvaluator)
-    if (Option.isSome(installed)) {
-      const { hash, path } = keyFor(installed.value.id, closure)
-      // An unreadable or damaged entry is also a miss, and the compile replaces it.
-      const cached = yield* Effect.option(readCacheEntry(path))
-      if (Option.isSome(cached)) {
-        return { result: { compiledInputPath: path, cacheHit: true, hash }, input: cached.value }
-      }
+    const cached = yield* findCacheEntry(cacheDir, entryName)
+    if (Option.isSome(cached)) {
+      const { evaluatorPath, input, path } = cached.value
+      return { result: { compiledInputPath: path, cacheHit: true, hash }, input, evaluatorPath }
     }
 
     return yield* Effect.scoped(Effect.gen(function*() {
       const directory = yield* acquireCaptureDirectory(cacheDir)
       const capturePath = join(directory.path, "input.json")
-      const input = yield* captureCompiledInput(opts, capturePath)
-      const evaluator = yield* locateEvaluator
-      const { hash, path } = keyFor(evaluator.id, closure)
+      const { evaluatorPath, input } = yield* captureCompiledInput(opts, capturePath)
       // Quint read the sources after they were hashed. Publishing a payload from edited
       // sources under the old key would be a stale hit once the edit is reverted.
-      if (keyFor(evaluator.id, yield* collectQntImportClosure(opts.spec)).hash !== hash) {
+      if ((yield* computeKey).hash !== hash) {
         return yield* new QuintError({ message: `${opts.spec} or one of its imports changed while Quint compiled it` })
       }
+      const path = join(cacheDir, `${entryName}.${basename(dirname(evaluatorPath))}${ENTRY_SUFFIX}`)
       yield* publish(capturePath, path)
-      return { result: { compiledInputPath: path, cacheHit: false, hash }, input }
+      return { result: { compiledInputPath: path, cacheHit: false, hash }, input, evaluatorPath }
     }))
   })
 
 /**
  * Return the compiled evaluator input for a spec, running Quint only when the spec, its
- * imports, the compile options, and the tool versions have no cached result.
+ * imports, the compile options, and the Quint version have no cached result.
  */
 export const ensureCompiledEvaluatorInput = (
   opts: CompileEvaluatorInputOptions

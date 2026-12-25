@@ -1,12 +1,15 @@
-// Stands in for the Quint CLI. It logs each start, then pipes a payload to a process named
-// like Quint's evaluator call, in several writes.
+// Stands in for the Quint CLI. It logs each start, then pipes a payload in several writes to
+// the evaluator release that it pins. Like Quint, it installs that release when it is missing.
 //
 // FAKE_QUINT_LOG      file that receives one line per start
-// FAKE_QUINT_MODE     ok | fail | silent | hang | invalid | violation | edit | install
+// FAKE_QUINT_MODE     ok | fail | silent | hang | invalid | violation | edit
 // FAKE_QUINT_VERSION  output of --version
 // FAKE_QUINT_EDIT     spec to modify in "edit" mode
+// FAKE_QUINT_EVALUATOR         evaluator release that this Quint pins
+// FAKE_QUINT_EVALUATOR_BINARY  Node.js executable to install as the evaluator
+// FAKE_QUINT_HOME              overrides QUINT_HOME, as a wrapper around Quint could
 import { spawn } from "node:child_process"
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, linkSync, mkdirSync, symlinkSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -31,14 +34,20 @@ if (mode === "edit") {
   appendFileSync(process.env.FAKE_QUINT_EDIT, "// edited while compiling\n")
 }
 
-if (mode === "install") {
-  const dir = join(process.env.QUINT_HOME, "rust-evaluator-v1.0.0")
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, process.platform === "win32" ? "quint_evaluator.exe" : "quint_evaluator"), "")
+const isWindows = process.platform === "win32"
+const evaluatorDir = join(
+  process.env.FAKE_QUINT_HOME ?? process.env.QUINT_HOME,
+  `rust-evaluator-${process.env.FAKE_QUINT_EVALUATOR ?? "v1.0.0"}`
+)
+const evaluatorPath = join(evaluatorDir, isWindows ? "quint_evaluator.exe" : "quint_evaluator")
+if (!existsSync(evaluatorPath)) {
+  mkdirSync(evaluatorDir, { recursive: true })
+  const install = isWindows ? linkSync : symlinkSync
+  install(process.env.FAKE_QUINT_EVALUATOR_BINARY, evaluatorPath)
 }
 
-// `node simulate-from-stdin` runs the file of that name in the working directory.
-const evaluator = spawn(process.execPath, ["simulate-from-stdin"], {
+// The evaluator is Node.js, so this runs the file of that name in the working directory.
+const evaluator = spawn(evaluatorPath, ["simulate-from-stdin"], {
   cwd: join(dirname(fileURLToPath(import.meta.url)), "fake-evaluator"),
   stdio: ["pipe", "ignore", "inherit"]
 })
@@ -48,7 +57,7 @@ if (mode === "invalid") {
 } else {
   // 6 MB of filler, then an integer that JSON.parse would round.
   const filler = "é".repeat(1024 * 1024)
-  stdin.write("{\"nruns\":1,\"nsteps\":1,\"ntraces\":1,")
+  stdin.write("{\"parsed\":{},\"nruns\":1,\"nsteps\":1,\"ntraces\":1,")
   stdin.write(Buffer.from("\"nthreads\":1,\"filler\":\""))
   stdin.write(filler, "utf8", () => {})
   stdin.write(filler, () => {})

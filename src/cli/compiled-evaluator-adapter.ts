@@ -5,8 +5,7 @@ import { readFile } from "node:fs/promises"
 import { cpus } from "node:os"
 
 import { loadCachedCompiledInput } from "./compiled-evaluator-cache.js"
-import type { CompileEvaluatorInputOptions } from "./compiled-evaluator-cache.js"
-import type { CompiledEvaluatorInput } from "./compiled-evaluator-input.js"
+import type { CompileEvaluatorInputOptions, RunnableCompiledInput } from "./compiled-evaluator-cache.js"
 import {
   decodeCompiledEvaluatorInput,
   makeRandomSeedHex,
@@ -18,6 +17,7 @@ import { runManagedProcess } from "./managed-process.js"
 import { platformProcess } from "./platform-process.js"
 import type { PlatformProcessBoundary } from "./platform-process.js"
 import type { RunGenerationOptions, TraceGenerationOptions } from "./run-options.js"
+import { QUINT_CLI_MAX_STEPS } from "./run-options.js"
 import { locateRustEvaluator } from "./rust-evaluator.js"
 import type { TraceGenerationAdapter } from "./trace-adapter.js"
 import { readTraceFiles, writeTraceFiles } from "./trace-files.js"
@@ -66,7 +66,7 @@ interface CompiledEvaluatorAdapterDeps {
   readonly cpuCount: () => number
   readonly loadCachedInput: (
     opts: CompileEvaluatorInputOptions
-  ) => Effect.Effect<CompiledEvaluatorInput, QuintError | QuintNotFoundError>
+  ) => Effect.Effect<RunnableCompiledInput, QuintError | QuintNotFoundError>
   readonly getEvaluatorPath: () => string
   readonly randomSeedHex: () => string
   readonly readCompiledInput: (path: string) => Effect.Effect<string, QuintError>
@@ -128,8 +128,8 @@ const runEvaluatorDirect = makeRunEvaluatorProcess()
 const defaultDeps: CompiledEvaluatorAdapterDeps = {
   compiledInputExists: existsSync,
   cpuCount: () => cpus().length,
-  getEvaluatorPath: () => locateRustEvaluator().path,
-  loadCachedInput: (opts) => Effect.map(loadCachedCompiledInput(opts), ({ input }) => input),
+  getEvaluatorPath: locateRustEvaluator,
+  loadCachedInput: loadCachedCompiledInput,
   randomSeedHex: makeRandomSeedHex,
   readCompiledInput: (compiledInputPath) =>
     Effect.tryPromise({
@@ -141,7 +141,7 @@ const defaultDeps: CompiledEvaluatorAdapterDeps = {
 
 interface CompiledInputSource {
   readonly options: RunGenerationOptions
-  readonly load: Effect.Effect<CompiledEvaluatorInput, QuintError | QuintNotFoundError>
+  readonly load: Effect.Effect<RunnableCompiledInput, QuintError | QuintNotFoundError>
 }
 
 const selectCompiledInput = (
@@ -153,13 +153,19 @@ const selectCompiledInput = (
     return Option.some({
       options: policy.options,
       load: Effect.suspend(() => deps.readCompiledInput(policy.options.compiledInput)).pipe(
-        Effect.flatMap(decodeCompiledEvaluatorInput)
+        Effect.flatMap(decodeCompiledEvaluatorInput),
+        Effect.flatMap((input) =>
+          Effect.try({
+            try: () => ({ input, evaluatorPath: deps.getEvaluatorPath() }),
+            catch: (e) => new QuintError({ message: `Failed to locate Rust evaluator: ${e}` })
+          })
+        )
       )
     })
   }
   if (isCompiledCachePolicy(policy)) {
     return Option.some({
-      options: policy.options,
+      options: { ...policy.options, maxSteps: policy.options.maxSteps ?? QUINT_CLI_MAX_STEPS },
       load: Effect.suspend(() => deps.loadCachedInput({ ...policy.options, cacheDir: policy.options.compiledCacheDir }))
     })
   }
@@ -179,19 +185,15 @@ export const makeCompiledEvaluatorTraceAdapter = (
       const { load, options } = source.value
       yield* validateTraceGenerationConfiguration(options)
       yield* validateSampleBudget(options)
+      const compiled = yield* load
       const { input, seedHex } = patchCompiledEvaluatorInput(
-        yield* load,
+        compiled.input,
         options,
         deps.cpuCount(),
         deps.randomSeedHex()
       )
       console.error(`[quint-connect] seed: ${seedHex} (compiled-input path)`)
-
-      const evaluatorPath = yield* Effect.try({
-        try: deps.getEvaluatorPath,
-        catch: (e) => new QuintError({ message: `Failed to locate Rust evaluator: ${e}` })
-      })
-      const result = yield* deps.runEvaluator(evaluatorPath, input)
+      const result = yield* deps.runEvaluator(compiled.evaluatorPath, input)
       if (result.exitCode !== 0) {
         return yield* new QuintError({
           message: `Rust evaluator failed with exit code ${result.exitCode}:\n${result.stderr}`,

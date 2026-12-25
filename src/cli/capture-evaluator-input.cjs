@@ -1,12 +1,13 @@
 "use strict"
 
-// Preloaded into the Quint CLI by compiled-evaluator-cache.ts. Copies the exact bytes that
-// Quint pipes to the Rust evaluator. The payload is never parsed here, because JSON.parse
-// would round the integer literals that exceed the double range.
+// Preloaded into the Quint CLI by compiled-evaluator-cache.ts. Records which Rust evaluator
+// Quint starts, and copies the exact bytes that Quint pipes to it. The payload is never parsed
+// here, because JSON.parse would round the integer literals that exceed the double range.
 
 const childProcess = require("node:child_process")
 const { writeFileSync } = require("node:fs")
 const { syncBuiltinESMExports } = require("node:module")
+const { resolve } = require("node:path")
 
 const capturePath = process.env.QUINT_CONNECT_CAPTURE_TMP
 
@@ -40,6 +41,7 @@ if (capturePath) {
   childProcess.spawn = function(command, args, ...rest) {
     const child = spawn.call(this, command, args, ...rest)
     if (Array.isArray(args) && args[0] === "simulate-from-stdin" && child.stdin) {
+      writeFileSync(`${capturePath}.evaluator`, resolve(command))
       captureStdin(child.stdin)
     }
     return child
