@@ -2,14 +2,15 @@
 // the evaluator release that it pins. Like Quint, it installs that release when it is missing.
 //
 // FAKE_QUINT_LOG      file that receives one line per start
-// FAKE_QUINT_MODE     ok | fail | silent | hang | invalid | violation | edit
+// FAKE_QUINT_MODE     ok | fail | silent | hang | invalid | incomplete | violation | edit
+//                     | blank-evaluator | no-evaluator (tamper with the captured evaluator path)
 // FAKE_QUINT_VERSION  output of --version
 // FAKE_QUINT_EDIT     spec to modify in "edit" mode
 // FAKE_QUINT_EVALUATOR         evaluator release that this Quint pins
 // FAKE_QUINT_EVALUATOR_BINARY  Node.js executable to install as the evaluator
 // FAKE_QUINT_HOME              overrides QUINT_HOME, as a wrapper around Quint could
 import { spawn } from "node:child_process"
-import { appendFileSync, existsSync, linkSync, mkdirSync, symlinkSync } from "node:fs"
+import { appendFileSync, existsSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -51,9 +52,18 @@ const evaluator = spawn(evaluatorPath, ["simulate-from-stdin"], {
   cwd: join(dirname(fileURLToPath(import.meta.url)), "fake-evaluator"),
   stdio: ["pipe", "ignore", "inherit"]
 })
+const evaluatorRecord = `${process.env.QUINT_CONNECT_CAPTURE_TMP}.evaluator`
+if (mode === "blank-evaluator") {
+  writeFileSync(evaluatorRecord, "\n")
+}
+if (mode === "no-evaluator") {
+  rmSync(evaluatorRecord)
+}
 const { stdin } = evaluator
 if (mode === "invalid") {
   stdin.end("{\"nruns\":1")
+} else if (mode === "incomplete") {
+  stdin.end("{\"parsed\":{},\"nruns\":1,\"nsteps\":1,\"ntraces\":1}")
 } else {
   // 6 MB of filler, then an integer that JSON.parse would round.
   const filler = "é".repeat(1024 * 1024)

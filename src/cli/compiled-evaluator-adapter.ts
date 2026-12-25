@@ -67,7 +67,7 @@ interface CompiledEvaluatorAdapterDeps {
   readonly loadCachedInput: (
     opts: CompileEvaluatorInputOptions
   ) => Effect.Effect<RunnableCompiledInput, QuintError | QuintNotFoundError>
-  readonly getEvaluatorPath: () => string
+  readonly getEvaluatorPath: () => Effect.Effect<string, QuintError>
   readonly randomSeedHex: () => string
   readonly readCompiledInput: (path: string) => Effect.Effect<string, QuintError>
   readonly runEvaluator: (
@@ -154,12 +154,7 @@ const selectCompiledInput = (
       options: policy.options,
       load: Effect.suspend(() => deps.readCompiledInput(policy.options.compiledInput)).pipe(
         Effect.flatMap(decodeCompiledEvaluatorInput),
-        Effect.flatMap((input) =>
-          Effect.try({
-            try: () => ({ input, evaluatorPath: deps.getEvaluatorPath() }),
-            catch: (e) => new QuintError({ message: `Failed to locate Rust evaluator: ${e}` })
-          })
-        )
+        Effect.flatMap((input) => Effect.map(deps.getEvaluatorPath(), (evaluatorPath) => ({ input, evaluatorPath })))
       )
     })
   }

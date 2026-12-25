@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -543,14 +543,7 @@ describe("Simple API: error unwrapping", () => {
   })
 })
 
-const hasRustEvaluator = (() => {
-  try {
-    locateRustEvaluator()
-    return true
-  } catch {
-    return false
-  }
-})()
+const hasRustEvaluator = Option.isSome(Effect.runSync(Effect.option(locateRustEvaluator())))
 
 // CI machines have no Rust evaluator, and these tests do not download one. They then show up
 // as skipped. Install it with `quint run --backend rust` to run them.
@@ -629,9 +622,10 @@ describe.skipIf(!hasRustEvaluator)("Integration: compiledCacheDir (requires an i
     () =>
       Effect.gen(function*() {
         const home = path.join(dir, "home")
+        const evaluator = yield* locateRustEvaluator()
         fs.mkdirSync(path.join(home, "rust-evaluator-v999.0.0"), { recursive: true })
-        fs.writeFileSync(path.join(home, "rust-evaluator-v999.0.0", path.basename(locateRustEvaluator())), "")
-        const installed = path.resolve(locateRustEvaluator(), "../..")
+        fs.writeFileSync(path.join(home, "rust-evaluator-v999.0.0", path.basename(evaluator)), "")
+        const installed = path.resolve(evaluator, "../..")
         for (const name of fs.readdirSync(installed).filter((entry) => entry.startsWith("rust-evaluator-"))) {
           fs.symlinkSync(path.join(installed, name), path.join(home, name), "junction")
         }

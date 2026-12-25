@@ -16,15 +16,29 @@ const QuintManifest = Schema.fromJsonString(Schema.Struct({
 const attempt = <A>(operation: () => Promise<A>): Effect.Effect<Option.Option<A>> =>
   Effect.option(Effect.tryPromise(operation))
 
+/** A directory also passes the X_OK check, because its search permission is the same bit. */
+const isExecutableFile = (path: string): Effect.Effect<boolean> =>
+  Effect.map(
+    attempt(async () => {
+      await access(path, constants.X_OK)
+      return stat(path)
+    }),
+    Option.exists((info) => info.isFile())
+  )
+
 const findExecutable = (command: string): Effect.Effect<Option.Option<string>> =>
   Effect.gen(function*() {
     const isPath = basename(command) !== command
-    const searchPath = (process.env["PATH"] ?? "").split(delimiter).map((dir) => dir.replace(/^"(.*)"$/, "$1"))
+    const pathVariable = process.env["PATH"] ?? ""
+    // Splitting an empty string gives one empty entry, which would mean the current directory.
+    const searchPath = pathVariable === ""
+      ? []
+      : pathVariable.split(delimiter).map((dir) => dir.replace(/^"(.*)"$/, "$1"))
     // Windows looks in the current directory before PATH, and allows quoted PATH entries.
     const directories = process.platform === "win32" ? [process.cwd(), ...searchPath] : searchPath
     const candidates = isPath ? [resolve(command)] : directories.map((dir) => join(dir, command))
     for (const candidate of candidates) {
-      if (Option.isSome(yield* attempt(() => access(candidate, constants.X_OK)))) {
+      if (yield* isExecutableFile(candidate)) {
         return Option.some(candidate)
       }
     }

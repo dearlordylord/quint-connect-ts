@@ -13,7 +13,9 @@ import { decodeCompiledEvaluatorInput } from "../src/cli/compiled-evaluator-inpu
 import { appendNodeRequire } from "../src/cli/node-options.js"
 import { platformProcess } from "../src/cli/platform-process.js"
 import { collectQntImportClosure } from "../src/cli/qnt-closure.js"
+import { resolveQuintVersion } from "../src/cli/quint-version.js"
 import type { TraceGenerationOptions } from "../src/cli/run-options.js"
+import { locateRustEvaluator } from "../src/cli/rust-evaluator.js"
 import { resolveTraceGenerationOptions } from "../src/cli/trace-generation-policy.js"
 import { compileEvaluatorInput } from "../src/index.js"
 
@@ -179,6 +181,14 @@ describe("Quint import closure", () => {
     write("leaf.qnt", "module leaf { import main.* from \"./main\" }")
 
     expect(await closureOf("main.qnt")).toEqual(["leaf.qnt", "lib/mid.qnt", "main.qnt"])
+  })
+
+  it("orders files by code unit, whatever the locale", async () => {
+    write("main.qnt", "module main { import a.* from \"./a\" import B.* from \"./B\" }")
+    write("a.qnt", "module a {}")
+    write("B.qnt", "module B {}")
+
+    expect(await closureOf("main.qnt")).toEqual(["B.qnt", "a.qnt", "main.qnt"])
   })
 
   it("reports a missing entry spec", async () => {
@@ -349,6 +359,16 @@ describe("compiled input cache", () => {
     expect(fs.readFileSync(path.join(root, "shim.log"), "utf8")).toBe("run\nrun\n")
   })
 
+  it.skipIf(isWindows)("skips a directory called quint that comes before the executable on PATH", async () => {
+    write("pkg/package.json", JSON.stringify({ name: "@informalsystems/quint", version: "1.2.3" }))
+    write("shims/quint", "#!/bin/sh\nexit 99\n# \"$basedir/../pkg/dist/src/cli.js\"\n")
+    fs.chmodSync(path.join(root, "shims/quint"), 0o755)
+    fs.mkdirSync(path.join(root, "decoy/quint"), { recursive: true })
+    vi.stubEnv("PATH", [path.join(root, "decoy"), path.join(root, "shims")].join(path.delimiter))
+
+    expect(await Effect.runPromise(resolveQuintVersion("quint"))).toBe("1.2.3")
+  })
+
   it("replaces a damaged entry", async () => {
     const { compiledInputPath } = await compile()
     for (
@@ -359,6 +379,7 @@ describe("compiled input cache", () => {
         "not json",
         "{\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1}",
         "{\"parsed\":null,\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1}",
+        "{\"parsed\":[],\"nruns\":1,\"nsteps\":1,\"ntraces\":1,\"nthreads\":1}",
         "{\"parsed\":{},\"nruns\":1,\"nsteps\":1,\"ntraces\":1}"
       ]
     ) {
@@ -397,7 +418,10 @@ describe("compiled input cache", () => {
   it.each([
     ["fail", "typechecking failed"],
     ["silent", "no Rust evaluator input was captured"],
-    ["invalid", "no Rust evaluator input was captured"]
+    ["invalid", "Invalid compiled evaluator input"],
+    ["incomplete", "nthreads"],
+    ["blank-evaluator", "Invalid captured evaluator path"],
+    ["no-evaluator", "input.json.evaluator"]
   ])("leaves the cache empty when Quint ends in mode %s", async (mode, message) => {
     vi.stubEnv("FAKE_QUINT_MODE", mode)
 
@@ -490,6 +514,63 @@ describe("compiled input cache", () => {
   })
 })
 
+describe("evaluator for a compiled input file", () => {
+  const locate = () => Effect.runPromise(locateRustEvaluator())
+
+  beforeEach(() => fs.rmSync(path.join(root, "home"), { recursive: true, maxRetries: 10 }))
+
+  it.each([
+    ["a higher minor version numerically", ["v0.9.0", "v0.10.0"], "v0.10.0"],
+    ["a release over its prerelease", ["v0.8.0", "v0.8.0-rc.1"], "v0.8.0"],
+    ["a later prerelease numerically", ["v0.8.0-rc.2", "v0.8.0-rc.10"], "v0.8.0-rc.10"],
+    ["a prerelease over an older release", ["v0.7.9", "v0.8.0-rc.1"], "v0.8.0-rc.1"],
+    ["a version over a name that is not one", ["v0.8.0", "vnext"], "v0.8.0"]
+  ])("prefers %s", async (_case, versions, expected) => {
+    versions.forEach(installEvaluator)
+
+    expect(await locate()).toBe(evaluatorPath(expected))
+  })
+
+  it("looks under QUINT_HOME", async () => {
+    installEvaluator("v0.8.0")
+    fs.renameSync(path.join(root, "home"), path.join(root, "other home"))
+    vi.stubEnv("QUINT_HOME", path.join(root, "other home"))
+
+    expect(await locate()).toBe(evaluatorPath("v0.8.0", "other home"))
+  })
+
+  it.each([
+    ["v0.8.0", "v0.8.0"],
+    ["0.8.0", "v0.8.0"],
+    ["v0.8.0-rc.1", "v0.8.0-rc.1"],
+    ["v7.0.0", "v0.9.0"]
+  ])("resolves QUINT_EVALUATOR_VERSION=%s to %s", async (requested, expected) => {
+    for (const version of ["v0.8.0", "v0.8.0-rc.1", "v0.8.0-rc.10", "v0.9.0"]) {
+      installEvaluator(version)
+    }
+    vi.stubEnv("QUINT_EVALUATOR_VERSION", requested)
+
+    expect(await locate()).toBe(evaluatorPath(expected))
+  })
+
+  it("fails with a QuintError when there is no usable evaluator", async () => {
+    const failure = (reason: string) => ({
+      _tag: "QuintError",
+      message: expect.stringMatching(`^Failed to locate Rust evaluator: ${reason}`)
+    })
+    const home = path.join(root, "home")
+
+    await expect(locate()).rejects.toMatchObject(failure("Quint home directory not found"))
+    fs.writeFileSync(home, "")
+    await expect(locate()).rejects.toMatchObject(failure("Cannot read"))
+    fs.rmSync(home)
+    fs.mkdirSync(home)
+    await expect(locate()).rejects.toMatchObject(failure("No Rust evaluator found"))
+    fs.mkdirSync(path.dirname(evaluatorPath("v0.8.0")))
+    await expect(locate()).rejects.toMatchObject(failure("Rust evaluator binary not found"))
+  })
+})
+
 describe("NODE_OPTIONS preload", () => {
   it("keeps existing options and survives spaces and backslashes in the path", () => {
     // On POSIX a backslash is an ordinary file name character, so this covers the escaping
@@ -534,7 +615,7 @@ describe("compiledCacheDir option", () => {
     const adapter = makeCompiledEvaluatorTraceAdapter({
       compiledInputExists: () => compiledInputExists,
       cpuCount: () => 2,
-      getEvaluatorPath: () => "evaluator",
+      getEvaluatorPath: () => Effect.succeed("evaluator"),
       loadCachedInput: ({ cacheDir }) => {
         loaded.push(cacheDir)
         return Effect.map(decodeCompiledEvaluatorInput(input), (decoded) => ({
@@ -628,7 +709,7 @@ describe("compiledCacheDir option", () => {
     const adapter = makeCompiledEvaluatorTraceAdapter({
       compiledInputExists: () => true,
       cpuCount: () => 2,
-      getEvaluatorPath: () => process.execPath,
+      getEvaluatorPath: () => Effect.succeed(process.execPath),
       loadCachedInput: () => Effect.die("not used"),
       randomSeedHex: () => "a",
       readCompiledInput: () => Effect.succeed(`{"filler":"${"x".repeat(5 * 1024 * 1024)}"}`),

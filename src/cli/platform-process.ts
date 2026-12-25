@@ -44,7 +44,8 @@ const defaultRunCommandSync: RunCommandSync = (command, args) => {
 const interruptExitCode = 130
 const terminationExitCode = 143
 
-const signalSelf = (signal: NodeJS.Signals): void => {
+/** End this process the way the signal would have, had no listener replaced its default action. */
+export const signalSelf = (signal: NodeJS.Signals): void => {
   try {
     process.kill(process.pid, signal)
   } catch {

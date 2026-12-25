@@ -390,7 +390,7 @@ describe("compiled evaluator trace adapter", () => {
     const adapter = makeCompiledEvaluatorTraceAdapter({
       compiledInputExists: () => true,
       cpuCount: () => 1,
-      getEvaluatorPath: () => "/fake/evaluator",
+      getEvaluatorPath: () => Effect.succeed("/fake/evaluator"),
       loadCachedInput: () => Effect.die("unexpected cache lookup"),
       randomSeedHex: () => "a",
       readCompiledInput,
@@ -604,7 +604,7 @@ progress
       const adapter = makeCompiledEvaluatorTraceAdapter({
         compiledInputExists: () => true,
         cpuCount: () => 8,
-        getEvaluatorPath: () => "/fake/quint_evaluator",
+        getEvaluatorPath: () => Effect.succeed("/fake/quint_evaluator"),
         loadCachedInput: () => Effect.die("unexpected cache lookup"),
         randomSeedHex: () => "000000000000000a",
         readCompiledInput: () =>

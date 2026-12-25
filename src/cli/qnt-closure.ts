@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Array as Arr, Effect, Option, Order, Schema } from "effect"
 import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { basename, dirname, join, normalize, relative, resolve, sep } from "node:path"
@@ -38,8 +38,19 @@ const importSources = (source: string): ReadonlyArray<string> => {
     .filter((token) => !/^(?:\/[/*]|#!)/.test(token))
   return tokens
     .filter((token, index) => token.startsWith("\"") && tokens[index - 1] === "from")
-    .map((token) => token.slice(1, -1))
+    .map((token) => token.slice(1, token.length - 1))
 }
+
+/** The files that an import in `path` can name. */
+const importTargets = (path: string, content: Uint8Array): ReadonlyArray<string> =>
+  importSources(new TextDecoder().decode(content)).flatMap((source) => {
+    // Quint appends `.qnt` to every import source. Also follow a source that already has
+    // the suffix, so that a Quint release that accepts it cannot cause a stale hit.
+    const target = normalize(join(dirname(path), source))
+    return target.endsWith(".qnt") ? [`${target}.qnt`, target] : [`${target}.qnt`]
+  })
+
+const byPath = Order.mapInput(Order.String, ({ path }: QntSourceFile) => path)
 
 /**
  * Read the entry spec and every file it imports, directly or transitively.
@@ -53,29 +64,29 @@ export const collectQntImportClosure = (
   Effect.gen(function*() {
     const entry = resolve(entrySpecPath)
     const entryDir = dirname(entry)
-    const visited = new Set<string>([entry])
-    const files: Array<QntSourceFile> = []
-    // A Set iterates over members added during the loop, so it doubles as the worklist.
-    for (const path of visited) {
-      const content = yield* readIfPresent(path)
-      if (Option.isNone(content)) {
-        if (path === entry) {
-          return yield* new QuintError({ message: `Quint spec not found: ${entrySpecPath}` })
-        }
-        continue
-      }
-      files.push({ path: relative(entryDir, path).split(sep).join("/"), content: content.value })
-      for (const source of importSources(new TextDecoder().decode(content.value))) {
-        // Quint appends `.qnt` to every import source. Also follow a source that already has
-        // the suffix, so that a Quint release that accepts it cannot cause a stale hit.
-        const target = normalize(join(dirname(path), source))
-        visited.add(`${target}.qnt`)
-        if (target.endsWith(".qnt")) {
-          visited.add(target)
-        }
-      }
+    const readSource = (path: string) =>
+      Effect.map(
+        readIfPresent(path),
+        Option.map((content) => ({
+          file: { path: relative(entryDir, path).split(sep).join("/"), content },
+          imports: importTargets(path, content)
+        }))
+      )
+    let files: ReadonlyArray<QntSourceFile> = []
+    let visited: ReadonlySet<string> = new Set([entry])
+    let pending: ReadonlyArray<string> = [entry]
+    while (pending.length > 0) {
+      const sources = Arr.getSomes(yield* Effect.forEach(pending, readSource))
+      const seen = visited
+      pending = [...new Set(sources.flatMap(({ imports }) => imports))].filter((path) => !seen.has(path))
+      visited = new Set([...seen, ...pending])
+      files = [...files, ...sources.map(({ file }) => file)]
     }
-    return files.sort((left, right) => left.path < right.path ? -1 : 1)
+    // Only an absent entry spec stops the walk before it collects a file.
+    if (files.length === 0) {
+      return yield* new QuintError({ message: `Quint spec not found: ${entrySpecPath}` })
+    }
+    return Arr.sort(files, byPath)
   })
 
 interface CompiledInputKeyParts {

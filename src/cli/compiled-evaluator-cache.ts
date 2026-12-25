@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { readdir, readFile, rename } from "node:fs/promises"
@@ -6,10 +6,10 @@ import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import type { CompiledEvaluatorInput } from "./compiled-evaluator-input.js"
-import { decodeCompiledEvaluatorInput } from "./compiled-evaluator-input.js"
 import type { QuintNotFoundError } from "./errors.js"
 import { QuintError } from "./errors.js"
 import { appendNodeRequire } from "./node-options.js"
+import { signalSelf } from "./platform-process.js"
 import { collectQntImportClosure, computeCompiledInputKey } from "./qnt-closure.js"
 import { makeRunQuintProcess, quintFailure } from "./quint-cli-adapter.js"
 import { resolveQuintVersion } from "./quint-version.js"
@@ -44,15 +44,21 @@ const CAPTURE_PRELOAD = fileURLToPath(new URL("./capture-evaluator-input.cjs", i
 const fileError = (label: string) => (cause: unknown): QuintError =>
   new QuintError({ message: `${label}: ${String(cause)}` })
 
+const NonEmptyText = Schema.String.check(Schema.isNonEmpty())
+
 /** Without the spec nothing can run, and without the other fields the run options would be ignored. */
-const decodeCacheEntry = (content: string): Effect.Effect<CompiledEvaluatorInput, QuintError> =>
-  decodeCompiledEvaluatorInput(content).pipe(
-    Effect.filterOrFail(
-      ({ runtime }) =>
-        Predicate.isObject(runtime.parsed)
-        && [runtime.nruns, runtime.nsteps, runtime.ntraces, runtime.nthreads].every((field) => field !== undefined),
-      () => new QuintError({ message: "Compiled evaluator input lacks its spec or its runtime fields" })
-    )
+const CacheEntryRuntime = Schema.fromJsonString(Schema.Struct({
+  parsed: Schema.Record(Schema.String, Schema.Unknown),
+  nruns: Schema.Number,
+  nsteps: Schema.Number,
+  ntraces: Schema.Number,
+  nthreads: Schema.Number
+}))
+
+const decodeCacheEntry = (source: string): Effect.Effect<CompiledEvaluatorInput, QuintError> =>
+  Schema.decodeUnknownEffect(CacheEntryRuntime)(source).pipe(
+    Effect.map((runtime) => ({ source, runtime })),
+    Effect.mapError((error) => new QuintError({ message: `Invalid compiled evaluator input: ${error}` }))
   )
 
 const readText = (path: string): Effect.Effect<string, QuintError> =>
@@ -105,27 +111,31 @@ const acquireCaptureDirectory = (cacheDir: string) =>
       try: () => {
         const path = join(cacheDir, `.tmp-${process.pid}-${randomUUID()}`)
         const remove = () => rmSync(path, { recursive: true, force: true, maxRetries: 3 })
+        const cleanupListeners = () => {
+          process.removeListener("exit", remove)
+          process.removeListener("SIGINT", onSignal)
+          process.removeListener("SIGTERM", onSignal)
+        }
         const onSignal = (signal: NodeJS.Signals) => {
+          cleanupListeners()
           remove()
           // Installing a listener disabled the default action. With no other listener left to
           // decide what the signal means, restore that action by signalling again.
           if (process.listenerCount(signal) === 0) {
-            process.kill(process.pid, signal)
+            signalSelf(signal)
           }
         }
         mkdirSync(path, { recursive: true })
         process.once("exit", remove)
         process.once("SIGINT", onSignal)
         process.once("SIGTERM", onSignal)
-        return { path, remove, onSignal }
+        return { path, remove, cleanupListeners }
       },
       catch: fileError("Failed to create the compiled cache directory")
     }),
-    ({ onSignal, remove }) =>
+    ({ cleanupListeners, remove }) =>
       Effect.sync(() => {
-        process.removeListener("exit", remove)
-        process.removeListener("SIGINT", onSignal)
-        process.removeListener("SIGTERM", onSignal)
+        cleanupListeners()
         remove()
       })
   )
@@ -157,6 +167,12 @@ const buildCompileArgs = (opts: CompileEvaluatorInputOptions): ReadonlyArray<str
   ...(opts.witnesses?.length ? ["--witnesses", ...[...opts.witnesses].sort()] : [])
 ]
 
+const readCapturedEvaluatorPath = (path: string): Effect.Effect<string, QuintError> =>
+  Effect.flatMap(readText(path), (content) =>
+    Schema.decodeUnknownEffect(NonEmptyText)(content.trim()).pipe(
+      Effect.mapError((error) => new QuintError({ message: `Invalid captured evaluator path: ${error}` }))
+    ))
+
 const captureCompiledInput = (
   opts: CompileEvaluatorInputOptions,
   capturePath: string
@@ -168,22 +184,25 @@ const captureCompiledInput = (
       QUINT_CONNECT_CAPTURE_TMP: capturePath
     }))
     const result = yield* runQuint(buildCompileArgs(opts), opts.verbose === true, opts.quintBin)
-    const captured = yield* Effect.option(Effect.all({
+    const captured = yield* Effect.result(Effect.all({
       input: readCacheEntry(capturePath),
-      evaluatorPath: readText(`${capturePath}.evaluator`)
+      evaluatorPath: readCapturedEvaluatorPath(`${capturePath}.evaluator`)
     }))
-    if (Option.isSome(captured)) {
+    if (Result.isSuccess(captured)) {
       // Quint starts the evaluator only after the spec compiles. A failure after that point,
       // such as an invariant that the single sample violates, belongs to the real run.
-      return captured.value
+      return captured.success
     }
-    return yield* result.exitCode !== 0
-      ? quintFailure("quint run", result)
-      : new QuintError({
-        message: "quint run succeeded, but no Rust evaluator input was captured. "
+    if (result.exitCode !== 0) {
+      return yield* quintFailure("quint run", result)
+    }
+    return yield* new QuintError({
+      message: existsSync(capturePath)
+        ? captured.failure.message
+        : "quint run succeeded, but no Rust evaluator input was captured. "
           + "compiledCacheDir needs a Quint CLI that runs on Node.js and supports --backend rust.",
-        stderr: result.stderr
-      })
+      stderr: result.stderr
+    })
   })
 
 /** Move a finished capture into place. Any number of workers may publish the same entry. */
@@ -202,7 +221,7 @@ export const loadCachedCompiledInput = (
 ): Effect.Effect<CachedCompiledInput, QuintError | QuintNotFoundError> =>
   Effect.gen(function*() {
     const cacheDir = resolve(
-      yield* Schema.decodeUnknownEffect(Schema.String.check(Schema.isNonEmpty()))(opts.cacheDir).pipe(
+      yield* Schema.decodeUnknownEffect(NonEmptyText)(opts.cacheDir).pipe(
         Effect.mapError((error) => new QuintError({ message: `Invalid compiled cache directory: ${error}` }))
       )
     )
