@@ -37,8 +37,8 @@ importers:
         specifier: ^2.0.2
         version: 2.0.2(eslint@9.39.3)
       '@informalsystems/quint':
-        specifier: 0.32.0
-        version: 0.32.0
+        specifier: 0.35.1
+        version: 0.35.1
       '@tanstack/intent':
         specifier: ^0.0.14
         version: 0.0.14
@@ -465,8 +465,8 @@ packages:
     resolution: {integrity: sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ==}
     engines: {node: '>=18.18'}
 
-  '@informalsystems/quint@0.32.0':
-    resolution: {integrity: sha512-9Yoji7DU6moRm1ofDaN+ftdxNcEGciiGbm7eN4MjlcCbfv7/Y/zchadcXXRmMZmN9oTPXUk9GmhjQOhADJsiSQ==}
+  '@informalsystems/quint@0.35.1':
+    resolution: {integrity: sha512-iE+akSuruV0OmJzE6M4lv4DrjO2zINyQdpSrTwCMfcjYMnCaJO+rc4KwM5KXJv/iWlzcX3KzB6sFe6BaU3vXdQ==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -1001,9 +1001,9 @@ packages:
     engines: {node: '>=0.4.0'}
     hasBin: true
 
-  adm-zip@0.5.18:
-    resolution: {integrity: sha512-ufJnssQGbxzLNS1Ho9bCtX4rQKCCvoVuDLHoJyc3F9dOGDB4BkWs2Ci0kv53lqocAEQ/Cbi+I2XCsNYGqVYqng==}
-    engines: {node: '>=12.0'}
+  adm-zip@0.6.1:
+    resolution: {integrity: sha512-Xwrja8nx9e5o2N1my4DsKCeKpdrnACyr1wtbPxBDgGzKzKyE9kRtBFA8mWldI+RVlD7CBZNWY/wQ2+ydwOR6kQ==}
+    engines: {node: '>=14.0'}
 
   ajv@6.14.0:
     resolution: {integrity: sha512-IWrosm/yrn43eiKqkfkHis7QioDleaXQHdDVPKg0FSwwd/DuvyX79TZnFOnYpB7dcsFAMmtFztZuXPDvSePkFw==}
@@ -3417,7 +3417,7 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@informalsystems/quint@0.32.0':
+  '@informalsystems/quint@0.35.1':
     dependencies:
       '@grpc/grpc-js': 1.14.4
       '@grpc/proto-loader': 0.7.15
@@ -3427,8 +3427,9 @@ snapshots:
       '@types/line-column': 1.0.2
       '@types/lodash.clonedeep': 4.5.0
       '@types/seedrandom': 3.0.8
-      adm-zip: 0.5.18
+      adm-zip: 0.6.1
       antlr4ts: 0.5.0-alpha.4
+      bignumber.js: 9.3.1
       chalk: 4.1.2
       cli-progress: 3.12.0
       cross-spawn: 7.0.6
@@ -3438,6 +3439,7 @@ snapshots:
       line-column: 1.0.2
       lodash: 4.18.1
       lodash.clonedeep: 4.5.0
+      protobufjs: 7.6.5
       seedrandom: 3.0.5
       tar: 7.5.20
       yargs: 17.7.3
@@ -3929,7 +3931,7 @@ snapshots:
 
   acorn@8.16.0: {}
 
-  adm-zip@0.5.18: {}
+  adm-zip@0.6.1: {}
 
   ajv@6.14.0:
     dependencies:

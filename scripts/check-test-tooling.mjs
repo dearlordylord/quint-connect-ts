@@ -6,7 +6,7 @@ class ToolingCheckError extends Schema.TaggedError()("ToolingCheckError", {
   message: Schema.String
 }) {}
 
-const expectedQuintVersion = "0.32.0"
+const expectedQuintVersion = "0.35.1"
 const packageJsonUrl = new URL("../node_modules/@informalsystems/quint/package.json", import.meta.url)
 const QuintManifest = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 const SpawnResult = Schema.Struct({

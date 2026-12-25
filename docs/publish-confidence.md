@@ -8,7 +8,7 @@ Release checks cover the source code and the package installed by consumers.
 
 `pnpm test:packed-consumer` installs and tests a package tarball in a temporary consumer project. It:
 
-- verifies the repository-pinned Quint 0.32.0 CLI and builds the package;
+- verifies the repository-pinned Quint 0.35.1 CLI and builds the package;
 - creates the current-version tarball with `pnpm pack`;
 - validates exports and the CLI bin against the files actually present in that tarball;
 - installs the tarball with pnpm's prefer-offline mode in a fresh temporary project;

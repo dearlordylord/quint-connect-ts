@@ -121,7 +121,7 @@
     "@effect/language-service": "^0.73.1",
     "@effect/vitest": "^4.1.4",
     "@eslint/compat": "^2.0.2",
-    "@informalsystems/quint": "0.32.0",
+    "@informalsystems/quint": "0.35.1",
     "@tanstack/intent": "^0.0.14",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^25.1.0",
