@@ -216,8 +216,8 @@ Shared by `run`, `quintRun`, and `generateTraces`:
 | `generation` | `{ mode: "test", test: string }` | `{ mode: "run" }` | Generate replay traces from exactly one named Quint test instead of `quint run --mbt`. |
 | `seed` | `string` | random | RNG seed for reproducible runs. Must be a big integer: decimal (`"42"`) or hex (`"0x138ff8c9"`). Also reads `QUINT_SEED` env var as fallback. When omitted, a random hex seed is generated and returned in `result.seed` for reproducibility. |
 | `nTraces` | `number` | `10` | Run mode only: number of simulation traces to generate |
-| `maxSteps` | `number` | quint default | Run mode only: maximum steps per trace |
-| `maxSamples` | `number` | run: quint default; test: `10` | Run mode: maximum samples before giving up on a valid step. Test mode: successful randomized test executions requested from Quint. |
+| `maxSteps` | `number` | quint default (`20`); with `compiledInput`: `10` | Run mode only: maximum steps per trace |
+| `maxSamples` | `number` | run: `10000`; test: `10` | Run mode: maximum number of runs to simulate. Must be at least `nTraces`. Test mode: successful randomized test executions requested from Quint. |
 | `init` | `string` | quint default | Run mode only: name of the init action |
 | `step` | `string` | quint default | Run mode only: name of the step action |
 | `main` | `string` | quint default | Name of the main module. Required when the `.qnt` file contains multiple modules. |
@@ -227,7 +227,7 @@ Shared by `run`, `quintRun`, and `generateTraces`:
 | `witnesses` | `string[]` | — | Run mode only: witness names to report |
 | `verbose` | `boolean` | `false` | Sets `QUINT_VERBOSE=true`. Quint logs detailed simulation output to stderr. |
 | `traceDir` | `string` | temp dir | Directory to write ITF trace files. Files are kept after run. Inspect the generated traces to debug a failing test. |
-| `compiledInput` | `string` | — | Run mode only: path to Quint's compiled Rust evaluator input. When present and readable, replay uses the compiled evaluator directly. |
+| `compiledInput` | `string` | — | Run mode only: path to Quint's compiled Rust evaluator input. When present and readable, replay runs it on the evaluator that `QUINT_EVALUATOR_VERSION` names, or else on the newest one installed. |
 | `compiledCacheDir` | `string` | `QUINT_COMPILED_CACHE_DIR` | Run mode only: directory that caches compiled Rust evaluator inputs. See [Compiled input cache](#compiled-input-cache). |
 
 Named-test mode uses an escaped, anchored `quint test --match` expression, so only the requested test runs:
@@ -361,13 +361,13 @@ await run({
 })
 ```
 
-The first run compiles the spec and stores the result as `<spec>-<hash>.evaluator.json`. Later runs send the stored result straight to the Rust evaluator. Add the directory to `.gitignore`. You can keep it between CI runs and delete it at any time.
+The first run compiles the spec and stores the result as `<spec>-<hash>.<evaluator>.json`. Later runs send the stored result straight to the Rust evaluator. Add the directory to `.gitignore`. You can keep it between CI runs and delete it at any time.
 
 A new entry is compiled when any of these change:
 
 - the spec or a file that it imports, directly or transitively;
 - `main`, `init`, `step`, `invariants`, or `witnesses`;
-- the version of Quint or of the Rust evaluator.
+- the version of Quint.
 
 Changes to TypeScript code, `seed`, `nTraces`, `maxSamples`, and `maxSteps` reuse the entry. Old entries are not removed. The key contains the version number of Quint and not its files, so delete the cache if you modify an installed Quint.
 
@@ -375,9 +375,12 @@ The cache always runs on the Rust evaluator, whatever `QUINT_BACKEND` says:
 
 - `compiledCacheDir` together with `backend: "typescript"` fails with `QuintError`. An explicit `backend: "typescript"` only switches off the `QUINT_COMPILED_CACHE_DIR` default.
 - If `compiledInput` names an existing file, that file is used and the cache is not.
-- Quint downloads the evaluator on the first compile if it is missing. `QUINT_HOME` and `QUINT_EVALUATOR_VERSION` select the installation.
+- Each Quint version pins one evaluator release. The cache runs that release, even when a newer one is installed. `QUINT_EVALUATOR_VERSION` has no effect here, because Quint does not read it. It applies only to `compiledInput`.
+- The file name of an entry records the evaluator release and not its path, so you can restore the directory on another machine. The evaluator is looked up in `QUINT_HOME`, or in `~/.quint` when that is not set.
+- If the evaluator is missing, the spec is compiled again, and Quint downloads the evaluator.
+- If a wrapper gives Quint a different `QUINT_HOME`, set the same value for the tests. Otherwise every run compiles.
 
-Set `maxSamples` and `maxSteps` explicitly. With `compiledInput` or `compiledCacheDir` they default to `10000` and `10`, and every run simulates all `maxSamples`. The evaluator returns at most one trace per sample, so `maxSamples` below `nTraces` fails with `QuintError`. `nTraces` defaults to `10`.
+With `compiledCacheDir`, the defaults are those of an uncached run: `nTraces` is `10`, `maxSamples` is `10000`, and `maxSteps` is `20`. One seed gives the same traces with and without the cache. Every run simulates all `maxSamples`, so set a lower value for a fast test. The evaluator returns at most one trace per sample. With `compiledCacheDir` or `compiledInput`, `maxSamples` below `nTraces` therefore fails with `QuintError`. This includes the default of `10000`.
 
 A cache hit does not start Quint when `quint` is installed by npm or pnpm. For other wrappers, such as mise shims or the `npx` fallback, each run asks `quint --version` first.
 
@@ -393,6 +396,8 @@ const { compiledInputPath, cacheHit, hash } = await compileEvaluatorInput({
 ```
 
 It accepts `spec`, `cacheDir`, `main`, `init`, `step`, `invariants`, `witnesses`, `quintBin`, and `verbose`. Workers that miss on the same key at the same time each compile the spec, and the entry stays valid.
+
+A process that is killed with `SIGKILL` or `SIGHUP` during a compile can leave a `.tmp-*` directory in the cache. You can delete it when no compile is running.
 
 ## License
 

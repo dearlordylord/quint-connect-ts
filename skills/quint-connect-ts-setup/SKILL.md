@@ -214,7 +214,7 @@ await run({
   spec: specPath,
   driver: myDriver,
   nTraces: 10,       // number of random traces (default: 10)
-  maxSteps: 50,      // max steps per trace (default: quint default)
+  maxSteps: 50,      // max steps per trace (default: 20)
   seed: "0x138ff8c9", // deterministic seed for reproduction
   backend: "typescript", // or "rust" for the Rust evaluator
   traceDir: "./traces", // persist ITF files for debugging
@@ -236,7 +236,7 @@ await run({
 })
 ```
 
-This runs on the Rust evaluator and cannot be combined with `backend: "typescript"`. Edits to the spec or any imported `.qnt` file recompile it. `compileEvaluatorInput({ spec, cacheDir })` fills the cache ahead of time.
+This runs on the Rust evaluator and cannot be combined with `backend: "typescript"`. Edits to the spec or any imported `.qnt` file recompile it, and so does another Quint version. The cache runs the evaluator release that Quint pins and ignores `QUINT_EVALUATOR_VERSION`. The defaults and the traces for a seed are those of an uncached Rust run. `compileEvaluatorInput({ spec, cacheDir })` fills the cache ahead of time.
 
 ### Run without state checking (smoke test)
 
